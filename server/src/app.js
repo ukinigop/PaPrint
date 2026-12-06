@@ -13,13 +13,13 @@ import { installWorkspace } from "./workspace.js";
 import { installAdmin } from "./admin.js";
 import {
   advanceOrder,
-  confirmPayment,
   endOrder,
   publicShop,
 } from "./fulfillment.js";
 import { bookingSchema, price } from "./domain.js";
 import { installMaps } from "./maps.js";
 import { installPdfPreview } from "./pdf-preview.js";
+import { confirmShopCash, disputeCashPickup, finalizeDueCash, installCashSweep, reportCashPickup } from "./cash-confirmations.js";
 
 const fail = (status, message) => Object.assign(new Error(message), { status });
 export function createApp({
@@ -33,6 +33,7 @@ export function createApp({
   pushSender = defaultPushSender,
   corsOrigin = "http://localhost:8081",
   searchPlaces,
+  cronSecret,
 }) {
   const app = express();
   if (trustProxy) app.set("trust proxy", 1);
@@ -50,6 +51,7 @@ export function createApp({
     express.json({ limit: "32kb" }),
   );
   app.use("/api", rateLimit({ windowMs: 60_000, limit: 180 }));
+  installCashSweep(app, cronSecret);
   installMaps(app, { searchPlaces });
   installPdfPreview(app);
   const sign = (data) => jwt.sign(data, secret, { expiresIn: "30d" });
@@ -285,7 +287,7 @@ export function createApp({
     if (!parsed.success)
       throw fail(400, "Check your shop, files, and printing settings.");
     const data = parsed.data;
-    const shop = await Shop.findById(data.shopId);
+    const shop = await Shop.findById(data.shopId).select("+commissionRateBps");
     if (!shop || shop.deletedAt)
       throw fail(404, "This shop is no longer available.");
     if (shop.registrationStatus !== "approved")
@@ -346,6 +348,14 @@ export function createApp({
         requestKey: data.requestKey,
         pages,
         amount,
+        ...(shop.commissionRateBps == null
+          ? {}
+          : {
+              commissionRateBps: shop.commissionRateBps,
+              commissionCentavos: Math.round(
+                (Math.round(amount * 100) * shop.commissionRateBps) / 10_000,
+              ),
+            }),
         paymentMethod: data.paymentMethod,
         pickupCode: String(randomInt(100000, 1000000)),
       });
@@ -385,6 +395,7 @@ export function createApp({
       req.user.role === "shop"
         ? { shop: req.user.id }
         : { customer: req.user.id };
+    await finalizeDueCash(filter);
     res.json(
       await Order.find(filter).sort({ createdAt: -1 }).populate(publicShop),
     );
@@ -417,7 +428,13 @@ export function createApp({
     );
   });
   app.post("/api/orders/:id/payment", auth, merchant, async (req, res) => {
-    res.json(await confirmPayment(req.user.id, req.params.id));
+    res.json(await confirmShopCash(req.user.id, req.user.id, req.params.id));
+  });
+  app.post("/api/orders/:id/cash-pickup", auth, customer, async (req, res) => {
+    res.json(await reportCashPickup(req.user.id, req.params.id, (order) => sendCashNotice(order, pushSender)));
+  });
+  app.post("/api/orders/:id/dispute-cash", auth, merchant, async (req, res) => {
+    res.json(await disputeCashPickup(req.user.id, req.user.id, req.params.id, req.body));
   });
   app.post("/api/orders/:id/cancel", auth, customer, async (req, res) => {
     res.json(
@@ -513,4 +530,23 @@ async function defaultPushSender(message) {
   const result = await response.json();
   if (!response.ok || result.data?.status !== "ok")
     throw new Error("Push delivery failed");
+}
+
+async function sendCashNotice(order, sender) {
+  try {
+    const shop = await Shop.findById(order.shop._id).select("owner");
+    if (!shop?.owner) return;
+    const device = await Device.findOne({ customer: String(shop.owner) });
+    if (!device) return;
+    await sender({
+      to: device.pushToken,
+      title: "Cash payment to review",
+      body: "A customer reported paying cash. Confirm or dispute it in PaPrint within two hours.",
+      data: { orderId: order.id, type: "cash-review" },
+      sound: "default",
+      channelId: "pickup",
+    });
+  } catch (error) {
+    console.warn("Shop cash confirmation push failed:", error.message);
+  }
 }

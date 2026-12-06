@@ -7,6 +7,7 @@ import { randomBytes } from "node:crypto";
 import { createApp } from "./app.js";
 import { seedShops } from "./models.js";
 import { seedDemoOwner, demoOwner } from "./demo-owner.js";
+import { startCashSweep } from "./cash-confirmations.js";
 const directory = path.resolve("uploads");
 await mkdir(path.join(directory, "demo-db"), { recursive: true });
 const secretFile = path.join(directory, ".demo-secret");
@@ -47,7 +48,9 @@ const server = app.listen(4000, "0.0.0.0", () => {
       demoOwner.password,
   );
 });
+const stopCashSweep = startCashSweep();
 async function stop() {
+  stopCashSweep();
   server.close();
   await mongoose.disconnect();
   await mongo.stop({ doCleanup: false });

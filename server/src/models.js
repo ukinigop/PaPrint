@@ -70,6 +70,7 @@ export const Shop = model(
       accent: String,
       monoRate: Number,
       colorRate: Number,
+      commissionRateBps: { type: Number, select: false },
       owner: {
         type: Schema.Types.ObjectId,
         ref: "User",
@@ -180,6 +181,24 @@ export const Order = model(
       enum: ["unpaid", "paid"],
       default: "unpaid",
     },
+    paidAt: Date,
+    cashConfirmation: {
+      type: new Schema({
+        state: { type: String, enum: ["pending", "disputed", "confirmed", "dismissed"], required: true },
+        reportedAt: { type: Date, required: true },
+        deadline: { type: Date, required: true },
+        dispute: new Schema({ reason: String, at: Date, actor: String }, { _id: false }),
+        resolution: new Schema({
+          source: { type: String, enum: ["shop", "automatic", "admin"] },
+          at: Date,
+          reason: String,
+          actor: String,
+        }, { _id: false }),
+      }, { _id: false }),
+      default: undefined,
+    },
+    commissionRateBps: { type: Number, select: false },
+    commissionCentavos: { type: Number, select: false },
     readyAt: Date,
     estimatedPickupAt: Date,
     pickupEstimateUpdatedAt: Date,
@@ -189,7 +208,44 @@ export const Order = model(
     createdAt: { type: Date, default: Date.now },
   }),
 );
+Order.schema.set("toJSON", {
+  transform(_order, json) {
+    delete json.commissionRateBps;
+    delete json.commissionCentavos;
+    if (json.cashConfirmation?.dispute) delete json.cashConfirmation.dispute.actor;
+    if (json.cashConfirmation?.resolution) delete json.cashConfirmation.resolution.actor;
+    return json;
+  },
+});
 Order.schema.index({ customer: 1, requestKey: 1 }, { unique: true });
+Order.schema.index({ shop: 1, paidAt: 1 });
+Order.schema.index({ "cashConfirmation.state": 1, "cashConfirmation.deadline": 1 });
+export const CommissionEntry = model(
+  "CommissionEntry",
+  new Schema({
+    _id: String,
+    shop: { type: Schema.Types.ObjectId, ref: "Shop", required: true },
+    kind: {
+      type: String,
+      enum: ["remittance", "credit", "debit"],
+      required: true,
+    },
+    centavos: { type: Number, required: true },
+    reference: { type: String, required: true },
+    note: String,
+    recordedBy: { type: Schema.Types.ObjectId, ref: "User", required: true },
+    recordedAt: { type: Date, required: true },
+  }).index({ shop: 1, recordedAt: 1 }),
+);
+export const CommissionDueDate = model(
+  "CommissionDueDate",
+  new Schema({
+    _id: String,
+    dueOn: String,
+    updatedAt: Date,
+    updatedBy: { type: Schema.Types.ObjectId, ref: "User" },
+  }),
+);
 export const Device = model(
   "Device",
   new Schema({

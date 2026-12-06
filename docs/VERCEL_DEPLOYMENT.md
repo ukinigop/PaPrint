@@ -66,6 +66,14 @@ Deploy from Vercel after the configured changes have been pushed to GitHub. Chec
 5. Return to the customer's Orders screen and verify the pickup details. Reload and verify the order and PDF still exist. Confirm cash payment before collecting. Also verify customer cancellation and shop rejection on separate Preparing orders, including History and no payment due.
 6. Check Vercel function logs if you get a 503; it indicates missing configuration or an unreachable database.
 
+### Verify automatic cash confirmation
+
+`vercel.json` registers `paprint-cash-confirmations`, a private Vercel Schedule that sweeps expired reports every 15 minutes. It uses the existing database connection configuration. In the project's **Observability → Schedules**, verify that the schedule is active and run it once against a preview database. Preview schedules start inactive. Use a sample cash order to verify the customer report, shop dispute, admin resolution, and an unanswered report after two hours. Confirm a duplicate run leaves the order and statement totals unchanged. See [Vercel Schedules](https://vercel.com/docs/schedules/manage).
+
+The two-hour deadline is enforced by the API regardless of sweep timing. Order and commission screens also finalize expired reports when opened. For idle orders the database update happens on the next scheduled run and uses the original deadline as its effective time. Vercel adds dispatch jitter according to the plan. The long-running Node server also sweeps every minute. If running a separate scheduler, set `CRON_SECRET` to a random value of at least 32 characters and call `GET /api/jobs/finalize-cash` with that bearer secret. The private Vercel Schedule uses its platform trigger and needs no secret.
+
+Shop workspaces display requests during their normal refresh. Validate background phone alerts on a real owner device that enabled phone alerts in a configured native build. Confirm on the device that tapping the alert opens the matching order.
+
 ## Connect the phone app to the hosted API
 
 Set `EXPO_PUBLIC_API_URL=https://YOUR-DOMAIN` in `mobile/.env`, restart Expo, and reload the phone app. If you previously saved a local server address, use the connection screen to change it to the hosted URL. A rebuilt standalone app must include this value at build time. This makes the backend accessible without keeping your computer's demo server running. Expo Go still needs its development server to load the app; standalone builds use EAS.

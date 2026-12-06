@@ -1,6 +1,8 @@
 import { z } from "zod";
 import { Shop, User } from "./models.js";
 import { coordinatesSchema } from "./shop-location.js";
+import { installCommissionAdmin } from "./commissions.js";
+import { installCashReviewAdmin } from "./cash-confirmations.js";
 const fail = (status, message) => Object.assign(new Error(message), { status });
 export const safeRegistration = (shop) =>
   shop && {
@@ -21,6 +23,8 @@ export function installAdmin(app, { auth, fileStorage }) {
     next();
   };
   app.use("/api/admin", auth, admin);
+  installCommissionAdmin(app);
+  installCashReviewAdmin(app);
   const registration = async (req, res, next) => {
     if (!/^[a-f\d]{24}$/i.test(req.params.id)) throw fail(400, "Invalid shop.");
     req.shop = await Shop.findOne({ _id: req.params.id, deletedAt: null });

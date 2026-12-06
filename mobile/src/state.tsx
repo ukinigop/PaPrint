@@ -275,9 +275,10 @@ function useAppState() {
   }
   async function enableNotifications() {
     const current = api.captureSession();
+    const owner = userRef.current?.accountType === "owner";
     if (Platform.OS === "web") {
       setNotificationMessage(
-        "Pickup updates appear in Orders. Phone alerts are available in the mobile app.",
+        owner ? "Cash payment requests appear in the shop’s Orders workspace. Phone alerts are available in the mobile app." : "Pickup updates appear in Orders. Phone alerts are available in the mobile app.",
       );
       return;
     }
@@ -293,13 +294,13 @@ function useAppState() {
     });
     if (Platform.OS === "android")
       await N.setNotificationChannelAsync("pickup", {
-        name: "Pickup notifications",
+        name: "Order notifications",
         importance: N.AndroidImportance.HIGH,
       });
     if (!(await N.requestPermissionsAsync()).granted) {
       if (!current()) return;
       setNotificationMessage(
-        "Alerts are disabled. Your pickup updates are still available in Orders.",
+        "Phone alerts are disabled. Your updates are available in Orders.",
       );
       return;
     }
@@ -309,7 +310,7 @@ function useAppState() {
       Constants.easConfig?.projectId;
     if (!projectId || Constants.executionEnvironment === "storeClient") {
       setNotificationMessage(
-        "Alerts enabled while the app is open. Background push needs a configured development build.",
+        owner ? "Cash payment requests appear in Orders. Phone alerts need a configured app build." : "Alerts enabled while the app is open. Background push needs a configured development build.",
       );
       return;
     }
@@ -319,7 +320,7 @@ function useAppState() {
       method: "POST",
       body: JSON.stringify({ pushToken }),
     });
-    setNotificationMessage("Pickup alerts enabled.");
+    setNotificationMessage(owner ? "Cash payment alerts enabled." : "Pickup alerts enabled.");
   }
   // Context callbacks retained by an old screen must not write into a new account.
   function scopedSetter<T>(setter: React.Dispatch<React.SetStateAction<T>>) {

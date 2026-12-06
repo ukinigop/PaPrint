@@ -53,3 +53,4 @@ export const nextStatus = {
   Printing: "Ready for pickup",
   "Ready for pickup": "Collected",
 };
+export const unresolvedCashStates = ["pending", "disputed"];

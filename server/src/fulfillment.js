@@ -1,5 +1,5 @@
 import { Order } from "./models.js";
-import { nextStatus } from "./domain.js";
+import { nextStatus, unresolvedCashStates } from "./domain.js";
 import { z } from "zod";
 export const publicShop = {
   path: "shop",
@@ -26,6 +26,7 @@ export async function advanceOrder(shopId, id, status, notifyPickup) {
       _id: id,
       shop: shopId,
       status: order.status,
+      "cashConfirmation.state": { $nin: unresolvedCashStates },
       ...(status === "Collected" ? { paymentStatus: "paid" } : {}),
     },
     change,
@@ -63,6 +64,7 @@ export async function endOrder({
       _id: id,
       ...scope,
       status: "Queued",
+      "cashConfirmation.state": { $nin: unresolvedCashStates },
       $or: [{ paymentStatus: "unpaid" }, { paymentStatus: { $exists: false } }],
     },
     {
@@ -95,11 +97,20 @@ export async function confirmPayment(shopId, id) {
       shop: shopId,
       status: "Ready for pickup",
       paymentMethod: "pickup",
+      paymentStatus: { $ne: "paid" },
+      "cashConfirmation.state": { $nin: unresolvedCashStates },
     },
-    { paymentStatus: "paid" },
+    { paymentStatus: "paid", paidAt: new Date() },
     { new: true },
   ).populate(publicShop);
-  if (!updated)
-    throw fail(409, "Confirm payment when this order is ready for pickup.");
-  return updated;
+  if (updated) return updated;
+  const paid = await Order.findOne({
+    _id: id,
+    shop: shopId,
+    status: { $in: ["Ready for pickup", "Collected"] },
+    paymentMethod: "pickup",
+    paymentStatus: "paid",
+  }).populate(publicShop);
+  if (paid) return paid;
+  throw fail(409, "Confirm payment when this order is ready for pickup.");
 }

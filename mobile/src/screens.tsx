@@ -3,6 +3,8 @@ import {
   isActiveOrder,
   isTerminalOrder,
   isCancelledOrRejected,
+  cashUnderReview,
+  paymentLabel,
 } from "./orderStatus";
 import { EndOrderPanel, OrderOutcome } from "./OrderOutcome";
 import { Admin } from "./Admin";
@@ -30,6 +32,7 @@ import { Text } from "./ui";
 import { useStyles } from "./styles";
 import { useAppearance } from "./Appearance";
 import { AppearanceSettings } from "./AppearanceSettings";
+import { CustomerCashPickup } from "./CashPickup";
 import {
   Art,
   Card,
@@ -356,7 +359,7 @@ function OrderCard({
                     : "primary"
             }
           >
-            {stage(order.status)}
+            {cashUnderReview(order) ? paymentLabel(order) : stage(order.status)}
           </Pill>
         </View>
         <View style={{ gap: 3 }}>
@@ -375,7 +378,7 @@ function OrderCard({
           </Text>
         </View>
         <Text style={s.small}>
-          {isCancelledOrRejected(order)
+          {cashUnderReview(order) ? money(order.amount) : isCancelledOrRejected(order)
             ? "No payment due"
             : order.paymentStatus === "paid"
               ? money(order.amount) + " · Paid"
@@ -1486,14 +1489,14 @@ function OrderDetails({ id, from }: { id: string; from?: string }) {
     );
   return (
     <Frame
-      title={stage(order.status)}
+      title={cashUnderReview(order) ? paymentLabel(order) : stage(order.status)}
       subtitle={orderCode(order._id) + " · " + order.shop.name}
       tab="Orders"
       back={back}
       backLabel={backLabel}
     >
       {isCancelledOrRejected(order) && <OrderOutcome order={order} />}
-      {order.status === "Queued" && (
+      {order.status === "Queued" && !cashUnderReview(order) && (
         <Text style={s.muted}>
           The shop is reviewing your files and print settings.
         </Text>
@@ -1509,7 +1512,7 @@ function OrderDetails({ id, from }: { id: string; from?: string }) {
           </Text>
         </Card>
       )}
-      {canEstimatePickup(order) && (
+      {canEstimatePickup(order) && !cashUnderReview(order) && (
         <Card tint>
           <Text style={s.cardTitle}>Estimated pickup</Text>
           <Text style={s.body}>
@@ -1583,11 +1586,16 @@ function OrderDetails({ id, from }: { id: string; from?: string }) {
               ? "Original quoted total"
               : order.paymentStatus === "paid"
                 ? "Amount paid"
-                : "Due on pickup"
+                : cashUnderReview(order) ? "Reported cash amount" : "Due on pickup"
           }
           value={money(order.amount)}
         />
       </Card>
+      <CustomerCashPickup key={order._id} order={order} busy={busy} onConfirm={() => run(async () => {
+        const updated = await api.request<Order>(`/orders/${order._id}/cash-pickup`, { method: "POST" });
+        app.setOrders((previous) => previous.map((item) => item._id === updated._id && !item.cashConfirmation ? updated : item));
+        await app.refresh(true, true);
+      })} />
       {canEndOrder(order) &&
         (cancelling?.id === order._id ? (
           <EndOrderPanel
@@ -1636,7 +1644,7 @@ function OrderDetails({ id, from }: { id: string; from?: string }) {
             onPress={() => setCancelling({ id: order._id, reason: "" })}
           />
         ))}
-      {order.status === "Printing" ? (
+      {order.status === "Printing" && !cashUnderReview(order) ? (
         <Text style={s.small}>
           Printing has started. Contact the shop if you need help with this
           order.

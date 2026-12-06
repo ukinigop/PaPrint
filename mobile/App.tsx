@@ -22,9 +22,14 @@ function Navigator() {
     let remove = () => {};
     void import("expo-notifications").then((N) => {
       if (stopped) return;
-      const sub = N.addNotificationResponseReceivedListener(() =>
-        router.push("/orders"),
-      );
+      const sub = N.addNotificationResponseReceivedListener(({ notification }) => {
+        const { type, orderId } = notification.request.content.data ?? {};
+        if (type === "cash-review" && typeof orderId === "string" && /^[a-f\d]{24}$/i.test(orderId)) {
+          router.push({ pathname: "/workspace", params: { id: orderId, view: "Orders" } });
+          return;
+        }
+        router.push("/orders");
+      });
       remove = () => sub.remove();
     });
     return () => {

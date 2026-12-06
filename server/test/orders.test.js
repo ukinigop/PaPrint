@@ -1575,3 +1575,238 @@ test("legacy access defaults off, rejects existing PIN tokens, and enforces paym
   await request(app).post(`${route}/payment`).set(auth(shopToken)).expect(403);
   await Shop.updateOne({ _id: shop._id }, { registrationStatus: "approved" });
 });
+
+test("commission statements reconcile booked rates, pickup payments and audited remittances", async () => {
+  const app = createApp({
+    secret: "test-secret-with-at-least-32-characters",
+    uploadDir: folder,
+  });
+  const signIn = async (email, password) =>
+    (
+      await request(app)
+        .post("/api/auth/login")
+        .send({ email, password })
+        .expect(200)
+    ).body;
+  const admin = await signIn("reviewer@example.test", "Strong-password-123");
+  const owner = await signIn(
+    "another-owner@example.test",
+    "A-safe-preview-password",
+  );
+  const otherOwner = await signIn(
+    "owner-workspace@example.test",
+    "A-safe-preview-password",
+  );
+  const partner = await Shop.create({
+    name: "Commission Test Prints",
+    owner: owner.user.id,
+    open: true,
+    registrationStatus: "approved",
+    monoRate: 10,
+    colorRate: 20,
+  });
+  const finance = `/api/admin/commissions/${partner.id}`;
+  const statement = async (suffix = "") =>
+    (
+      await request(app)
+        .get(finance + suffix)
+        .set(auth(admin.token))
+        .expect(200)
+    ).body;
+  const setRate = (rateBps, expectedRateBps) =>
+    request(app)
+      .patch(`${finance}/rate`)
+      .set(auth(admin.token))
+      .send({ rateBps, expectedRateBps });
+  const book = async () =>
+    (
+      await request(app)
+        .post("/api/orders")
+        .set(auth(customer))
+        .send({ ...payload(), shopId: partner.id, requestKey: randomUUID() })
+        .expect(201)
+    ).body;
+
+  await request(app).get(finance).set(auth(owner.token)).expect(403);
+  await request(app)
+    .get("/api/workspace/commissions")
+    .set(auth(customer))
+    .expect(403);
+  await request(app)
+    .post(`${finance}/entries`)
+    .set(auth(otherOwner.token))
+    .expect(403);
+  const oldBooking = await book();
+  await setRate(500, null).expect(200);
+  const booking = await book();
+  assert.equal(booking.commissionRateBps, undefined);
+  assert.equal(booking.shop.commissionRateBps, undefined);
+  const pending = await book();
+  await setRate(900, null).expect(409);
+  await setRate(900, 500).expect(200);
+  const newerBooking = await book();
+  assert.equal(
+    (await Order.findById(newerBooking._id).select("commissionRateBps"))
+      .commissionRateBps,
+    900,
+  );
+  assert.equal((await statement()).summary.commission, 0);
+
+  async function confirm(booking) {
+    const route = `/api/workspace/orders/${booking._id}`;
+    for (const status of ["Printing", "Ready for pickup"])
+      await request(app)
+        .patch(`${route}/status`)
+        .set(auth(owner.token))
+        .send({ status })
+        .expect(200);
+    const confirmations = await Promise.all(
+      [1, 2].map(() =>
+        request(app)
+          .post(`${route}/payment`)
+          .set(auth(owner.token))
+          .expect(200),
+      ),
+    );
+    assert.ok(confirmations[0].body.paidAt);
+    assert.equal(confirmations[0].body.paidAt, confirmations[1].body.paidAt);
+    await request(app)
+      .patch(`${route}/status`)
+      .set(auth(owner.token))
+      .send({ status: "Collected" })
+      .expect(200);
+    const retry = await request(app)
+      .post(`${route}/payment`)
+      .set(auth(owner.token))
+      .expect(200);
+    assert.equal(retry.body.paidAt, confirmations[0].body.paidAt);
+  }
+  await confirm(booking);
+  await confirm(oldBooking);
+  await Order.updateOne(
+    { _id: pending._id },
+    {
+      status: "Ready for pickup",
+      readyAt: new Date(Date.now() - 4 * 86400000),
+    },
+  );
+
+  // Midnight in Manila is 16:00 UTC on the previous date.
+  const month = (await statement()).month;
+  const dueOn = `${month}-28`;
+  await request(app)
+    .put(`${finance}/due-date`)
+    .set(auth(owner.token))
+    .send({ month, dueOn })
+    .expect(403);
+  await request(app)
+    .put(`${finance}/due-date`)
+    .set(auth(admin.token))
+    .send({ month, dueOn: "2026-02-30" })
+    .expect(400);
+  await request(app)
+    .put(`${finance}/due-date`)
+    .set(auth(admin.token))
+    .send({ month, dueOn })
+    .expect(200);
+  const startsAt = Date.parse(`${month}-01T00:00:00+08:00`);
+  const priorMonth = new Date(startsAt + 8 * 3600000 - 1)
+    .toISOString()
+    .slice(0, 7);
+  await Order.create({
+    customer: "historic",
+    shop: partner.id,
+    requestKey: randomUUID(),
+    amount: 50,
+    status: "Collected",
+    paymentStatus: "paid",
+    paidAt: new Date(startsAt - 1),
+    commissionRateBps: 500,
+    commissionCentavos: 250,
+  });
+  await Order.create({
+    customer: "legacy-without-timestamp",
+    shop: partner.id,
+    requestKey: randomUUID(),
+    amount: 50,
+    status: "Collected",
+    paymentStatus: "paid",
+  });
+
+  const postEntry = (fields) =>
+    request(app).post(`${finance}/entries`).set(auth(admin.token)).send(fields);
+  const transfer = { kind: "remittance", centavos: 300, reference: "BANK-123" };
+  const results = await Promise.all([
+    postEntry(transfer),
+    postEntry({ ...transfer, reference: "bank-123" }),
+  ]);
+  assert.deepEqual(
+    results.map((response) => response.status).sort(),
+    [200, 201],
+  );
+  await postEntry({ ...transfer, centavos: 400 }).expect(409);
+  await postEntry({ kind: "credit", centavos: 100, reference: "ADJ-1" }).expect(
+    400,
+  );
+  await postEntry({
+    kind: "credit",
+    centavos: 100,
+    reference: "ADJ-1",
+    note: "Partial refund",
+  }).expect(201);
+
+  const current = await statement();
+  const expectedCommission = Math.round(booking.amount * 5);
+  assert.equal(current.summary.openingBalance, 250);
+  assert.equal(
+    current.summary.sales,
+    (booking.amount + oldBooking.amount) * 100,
+  );
+  assert.equal(current.summary.commission, expectedCommission);
+  assert.equal(current.summary.balance, 250 + expectedCommission - 300 - 100);
+  assert.equal(current.summary.remitted, 300);
+  assert.equal(current.summary.adjustments, -100);
+  assert.equal(
+    current.orders.find((row) => row._id === booking._id).commissionRateBps,
+    500,
+  );
+  assert.deepEqual(
+    current.stale.map((row) => row._id),
+    [pending._id],
+  );
+  assert.equal(
+    current.entries.some((entry) => entry.recordedBy),
+    false,
+  );
+
+  const historical = await statement(`?month=${priorMonth}`);
+  assert.equal(historical.dueOn, null);
+  assert.equal(historical.summary.balance, 250);
+  assert.equal(historical.entries.length, 0);
+  assert.equal(historical.orders.length, 1);
+  const list = await request(app)
+    .get("/api/admin/commissions")
+    .set(auth(admin.token))
+    .expect(200);
+  assert.deepEqual(
+    list.body.shops.find(({ id }) => id === partner.id),
+    current.summary,
+  );
+  const own = await request(app)
+    .get("/api/workspace/commissions")
+    .set(auth(owner.token))
+    .expect(200);
+  assert.equal(own.body.dueOn, dueOn);
+  assert.equal(own.body.summary.balance, current.summary.balance);
+  const other = await request(app)
+    .get(`/api/workspace/commissions?shopId=${partner.id}`)
+    .set(auth(otherOwner.token))
+    .expect(200);
+  assert.notEqual(other.body.summary.id, partner.id);
+  await request(app)
+    .delete(`/api/admin/shops/${partner.id}`)
+    .set(auth(admin.token))
+    .expect(200);
+  assert.equal((await statement()).summary.balance, current.summary.balance);
+  assert.equal((await statement()).summary.removed, true);
+});

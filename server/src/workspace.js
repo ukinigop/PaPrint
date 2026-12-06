@@ -4,13 +4,14 @@ import { PDFDocument } from "pdf-lib";
 import { Shop, User, Order, Upload } from "./models.js";
 import {
   advanceOrder,
-  confirmPayment,
   endOrder,
   publicShop,
 } from "./fulfillment.js";
 import { safeRegistration } from "./admin.js";
 import { randomUUID } from "node:crypto";
 import { coordinatesSchema, locationSchema } from "./shop-location.js";
+import { commissionStatement } from "./commissions.js";
+import { confirmShopCash, disputeCashPickup, finalizeDueCash } from "./cash-confirmations.js";
 const fail = (status, message) => Object.assign(new Error(message), { status });
 
 const schema = z
@@ -57,6 +58,19 @@ export function installWorkspace(
     next();
   };
   const safe = safeRegistration;
+  app.get(
+    "/api/workspace/commissions",
+    auth,
+    owner,
+    registered,
+    async (req, res) => {
+      const shop = await Shop.findOne({ _id: req.shop.id, owner: req.user.id })
+        .select("name deletedAt commissionRateBps");
+      if (!shop) throw fail(404, "Shop not found.");
+      res.set("Cache-Control", "private, no-store")
+        .json(await commissionStatement(shop, req.query.month));
+    },
+  );
   app.get("/api/workspace", auth, owner, (req, res) =>
     res.json(safe(req.shop)),
   );
@@ -289,13 +303,11 @@ export function installWorkspace(
       res.json(safe(req.shop));
     },
   );
-  app.get("/api/workspace/orders", auth, owner, registered, async (req, res) =>
-    res.json(
-      await Order.find({ shop: req.shop.id })
-        .sort({ createdAt: -1 })
-        .populate(publicShop),
-    ),
-  );
+  app.get("/api/workspace/orders", auth, owner, registered, async (req, res) => {
+    const scope = { shop: req.shop.id };
+    await finalizeDueCash(scope);
+    res.json(await Order.find(scope).sort({ createdAt: -1 }).populate(publicShop));
+  });
   app.patch(
     "/api/workspace/orders/:id/pickup-estimate",
     auth,
@@ -331,6 +343,7 @@ export function installWorkspace(
           _id: req.params.id,
           shop: req.shop.id,
           status: { $in: ["Queued", "Printing"] },
+          "cashConfirmation.state": { $nin: ["pending", "disputed"] },
           ...(version === 0
             ? {
                 $or: [
@@ -383,9 +396,12 @@ export function installWorkspace(
     registered,
     approved,
     async (req, res) => {
-      res.json(await confirmPayment(req.shop.id, req.params.id));
+      res.json(await confirmShopCash(req.shop.id, req.user.id, req.params.id));
     },
   );
+  app.post("/api/workspace/orders/:id/dispute-cash", auth, owner, registered, approved, async (req, res) => {
+    res.json(await disputeCashPickup(req.shop.id, req.user.id, req.params.id, req.body));
+  });
   app.post(
     "/api/workspace/orders/:id/reject",
     auth,

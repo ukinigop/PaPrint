@@ -69,6 +69,14 @@ export type Settings = {
   pageRange?: string;
   finishing?: "No binding";
 };
+export type CashConfirmation = {
+  state: "pending" | "disputed" | "confirmed" | "dismissed";
+  reportedAt: string;
+  deadline: string;
+  dispute?: { reason: string; at: string };
+  resolution?: { source: "shop" | "automatic" | "admin"; at: string; reason?: string };
+};
+
 export type Order = {
   _id: string;
   shop: Shop;
@@ -78,6 +86,7 @@ export type Order = {
   amount: number;
   paymentMethod?: "pickup" | "gcash";
   paymentStatus?: "paid" | "unpaid";
+  cashConfirmation?: CashConfirmation;
   pages: number;
   status:
     | "Queued"

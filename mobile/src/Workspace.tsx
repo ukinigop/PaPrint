@@ -1,5 +1,6 @@
 import {
   canEndOrder,
+  cashUnderReview,
   isActiveOrder,
   isTerminalOrder,
   isCancelledOrRejected,
@@ -45,6 +46,8 @@ import { OwnerPickupEstimate } from "./OwnerPickupEstimate";
 import { canEstimatePickup } from "./pickupEstimate";
 import { ShopLocationPicker } from "./ShopLocationPicker";
 import { OwnerLocation } from "./OwnerLocation";
+import { OwnerCommissions } from "./Commissions";
+import { CashPickupDetails, ShopCashResponse } from "./CashPickup";
 import { filePrintRange } from "./printing";
 import {
   ownerSnapshot,
@@ -56,10 +59,11 @@ import {
   type RegistrationStep,
 } from "./ownerForm";
 
-const views = ["Orders", "Shop profile", "Settings"] as const;
+const views = ["Orders", "Shop profile", "Commissions", "Settings"] as const;
 const viewIcons = {
   Orders: "inbox",
   "Shop profile": "map-pin",
+  Commissions: "dollar-sign",
   Settings: "settings",
 } as const;
 const activeStages = ["Queued", "Printing", "Ready for pickup"] as const;
@@ -92,10 +96,13 @@ export function Workspace({
     ? "Orders"
     : requestedView === "Settings"
       ? "Settings"
+      : requestedView === "Commissions" && approved
+        ? "Commissions"
       : requestedView === "Orders" || (requestedView === "Overview" && approved)
         ? "Orders"
         : shopView;
   const activeNav = view === "Business registration" ? "Shop profile" : view;
+  const availableViews = approved ? views : views.filter((view) => view !== "Commissions");
   const navLabel = (v: (typeof views)[number]) =>
     v === "Shop profile" && !approved ? "Registration" : v;
   const [form, setForm] = useState(() => ownerSnapshot(shop, app.user!));
@@ -152,6 +159,8 @@ export function Workspace({
     reason: string;
   } | null>(null);
   const order = app.ownerOrders.find((o) => o._id === id);
+  const cashRequests = app.ownerOrders.filter((o) => o.cashConfirmation?.state === "pending")
+    .sort((a, b) => (a.cashConfirmation?.deadline ?? "").localeCompare(b.cashConfirmation?.deadline ?? ""));
   const registering = view === "Business registration";
   const title = id
     ? "Order " + orderCode(id)
@@ -290,6 +299,19 @@ export function Workspace({
         .includes(search),
   );
   const fieldColumn = wide ? { flex: 1 } : { width: "100%" as const };
+  async function respondToCash(order: Order, reason?: string) {
+    await run(reason ? "dispute" : "payment", async () => {
+      try {
+        const updated = await api.request<Order>(`/workspace/orders/${order._id}/${reason ? "dispute-cash" : "payment"}`, {
+          method: "POST",
+          ...(reason ? { body: JSON.stringify({ reason }) } : {}),
+        });
+        app.setOwnerOrders((previous) => previous.map((item) => item._id === updated._id && item.cashConfirmation?.state === "pending" ? updated : item));
+      } finally {
+        await app.refresh(true, true);
+      }
+    });
+  }
   return (
     <SafeAreaView style={s.safe}>
       <KeyboardAvoidingView
@@ -318,7 +340,7 @@ export function Workspace({
                 Shop workspace
               </Text>
             </View>
-            {views.map((v) => (
+            {availableViews.map((v) => (
               <Pressable
                 key={v}
                 accessibilityRole="button"
@@ -400,7 +422,7 @@ export function Workspace({
             </View>
 
             <Segments
-              values={views.map(navLabel)}
+              values={availableViews.map(navLabel)}
               value={navLabel(activeNav)}
               onChange={(next) => {
                 if (id || next !== navLabel(activeNav))
@@ -872,7 +894,7 @@ export function Workspace({
                       <Text style={s.body}>{order.notes}</Text>
                     </View>
                   )}
-                  {order.status === "Queued" && approved && (
+                  {order.status === "Queued" && approved && !cashUnderReview(order) && (
                     <Button
                       title="Start printing"
                       disabled={busy}
@@ -926,7 +948,7 @@ export function Workspace({
                       </View>
                     );
                   })}
-                  {order.status === "Printing" && approved && (
+                  {order.status === "Printing" && approved && !cashUnderReview(order) && (
                     <Button
                       title="Mark ready for pickup"
                       disabled={busy}
@@ -960,10 +982,16 @@ export function Workspace({
                       value={money(order.amount)}
                     />
                     <Pill>{paymentLabel(order)}</Pill>
+                    {order.cashConfirmation && <CashPickupDetails confirmation={order.cashConfirmation} />}
+                    {approved && order.cashConfirmation?.state === "pending" && (
+                      <ShopCashResponse key={order._id} amount={order.amount} busy={busy}
+                        confirming={pending === "payment"} disputing={pending === "dispute"}
+                        confirm={() => void respondToCash(order)} dispute={(reason) => void respondToCash(order, reason)} />
+                    )}
                     {isActiveOrder(order) && (
                       <Pair label="Pickup code" value={order.pickupCode} />
                     )}
-                    {order.status === "Ready for pickup" && (
+                    {order.status === "Ready for pickup" && !cashUnderReview(order) && (
                       <>
                         {approved &&
                           (order.paymentStatus === "paid" ? (
@@ -1003,6 +1031,7 @@ export function Workspace({
                     )}
                   </Card>
                   {approved &&
+                    !cashUnderReview(order) &&
                     !isCancelledOrRejected(order) &&
                     (canEstimatePickup(order) || !!order.estimatedPickupAt) && (
                       <Card>
@@ -1081,8 +1110,16 @@ export function Workspace({
                 </View>
               </View>
             </>
+          ) : view === "Commissions" ? (
+            <OwnerCommissions />
           ) : view === "Orders" ? (
             <>
+              {cashRequests.length > 0 && (
+                <Card tint>
+                  <Text style={s.cardTitle}>{cashRequests.length === 1 ? "Cash payment awaiting confirmation" : `${cashRequests.length} cash payments awaiting confirmation`}</Text>
+                  <LinkText onPress={() => router.push({ pathname: "/workspace", params: { id: cashRequests[0]._id, view: "Orders", fromQueue: "1" } })}>Review next cash payment →</LinkText>
+                </Card>
+              )}
               {!removed && !approved && !app.loading && (
                 <Card>
                   <Text style={s.body}>
@@ -1437,6 +1474,8 @@ export function Workspace({
                 secondary
                 onPress={() => router.push("/profile")}
               />
+              <Button title="Enable phone alerts" secondary disabled={busy} loading={pending === "alerts"} onPress={() => void run("alerts", app.enableNotifications)} />
+              {!!app.notificationMessage && <Text style={s.small}>{app.notificationMessage}</Text>}
               <Button
                 title="Log out"
                 secondary

@@ -22,6 +22,8 @@ import { Brand } from "./Brand";
 import { useAppearance } from "./Appearance";
 import { AppearanceSettings } from "./AppearanceSettings";
 import { LocationReviews } from "./LocationReviews";
+import { AdminCommissions } from "./Commissions";
+import { CashDisputes } from "./CashDisputes";
 import { shopMapUrl, shopHours } from "./shopDiscovery";
 
 const filters = ["submitted", "approved", "rejected", "draft"] as const;
@@ -508,10 +510,11 @@ export function Admin({ id, status }: { id: string; status?: string }) {
   const { colors, scheme } = useAppearance();
   const app = useApp();
   const wide = useWindowDimensions().width >= 960;
-  const { view } = useLocalSearchParams<{ view?: string }>();
-  const locations = view === "locations";
+  const { view, shopId, month } = useLocalSearchParams<{ view?: string; shopId?: string; month?: string }>();
+  const activeTab = view === "locations" || view === "commissions" || view === "cash-disputes" ? view : "registrations";
+  const commissions = activeTab === "commissions";
   const filter = filters.find((value) => value === status) ?? "submitted";
-  const detailOnly = !wide && !!id && !locations;
+  const detailOnly = !wide && !!id && activeTab === "registrations";
   const [showAppearance, setShowAppearance] = useState(false);
   const [deletedShop, setDeletedShop] = useState("");
   const [loggingOut, setLoggingOut] = useState(false);
@@ -539,7 +542,7 @@ export function Admin({ id, status }: { id: string; status?: string }) {
         behavior={Platform.OS === "ios" ? "padding" : undefined}
       >
         <ScrollView
-          key={locations ? "locations" : id || "registrations"}
+          key={commissions ? shopId || activeTab : id || activeTab}
           keyboardShouldPersistTaps="handled"
           contentContainerStyle={{
             padding: wide ? 32 : 16,
@@ -590,26 +593,31 @@ export function Admin({ id, status }: { id: string; status?: string }) {
               {logoutError}
             </Text>
           )}
-          {!!deletedShop && !id && !locations && (
+          {!!deletedShop && !id && activeTab === "registrations" && (
             <SuccessNotice>{deletedShop} was deleted.</SuccessNotice>
           )}
           {!detailOnly && (
             <>
               <Text accessibilityRole="header" style={s.heading}>
-                Partner approvals
+                {commissions ? "Commissions" : activeTab === "cash-disputes" ? "Cash disputes" : "Partner approvals"}
               </Text>
               <View
                 style={{
                   flexDirection: "row",
+                  flexWrap: "wrap",
                   gap: 16,
                   borderBottomWidth: 1,
                   borderColor: colors.line,
                 }}
               >
-                {(["Registrations", "Location changes"] as const).map(
-                  (label) => {
-                    const isLocations = label === "Location changes";
-                    const selected = isLocations === locations;
+                {([
+                  ["registrations", "Registrations"],
+                  ["locations", "Location changes"],
+                  ["commissions", "Commissions"],
+                  ["cash-disputes", "Cash disputes"],
+                ] as const).map(
+                  ([tab, label]) => {
+                    const selected = tab === activeTab;
                     return (
                       <Pressable
                         key={label}
@@ -622,7 +630,7 @@ export function Admin({ id, status }: { id: string; status?: string }) {
                               pathname: "/admin",
                               params: {
                                 status: filter,
-                                ...(isLocations ? { view: "locations" } : {}),
+                                ...(tab === "registrations" ? {} : { view: tab }),
                               },
                             });
                         }}
@@ -650,7 +658,11 @@ export function Admin({ id, status }: { id: string; status?: string }) {
               </View>
             </>
           )}
-          {locations ? (
+          {commissions ? (
+            <AdminCommissions shopId={shopId} month={month} />
+          ) : activeTab === "cash-disputes" ? (
+            <CashDisputes />
+          ) : activeTab === "locations" ? (
             <LocationReviews />
           ) : (
             <Registrations
