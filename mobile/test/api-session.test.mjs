@@ -30,6 +30,61 @@ beforeEach(async () => {
   storage.clear();
 });
 
+test("large PDFs resume from the last acknowledged part and preserve their bytes", async () => {
+  await api.acceptAccount({
+    token: "test-token",
+    user: { id: "test-account" },
+  });
+  const bytes = Uint8Array.from([1, 2, 3, 4, 5, 6, 7, 8, 9]);
+  const asset = {
+    uri: "blob:test-pdf",
+    name: "large.pdf",
+    size: bytes.length,
+    file: new Blob([bytes]),
+  };
+  const parts = [];
+  const progress = [];
+  let starts = 0;
+  let offline = true;
+  globalThis.fetch = async (url, options) => {
+    const route = new URL(url).pathname;
+    if (route.endsWith("/chunked")) {
+      starts++;
+      assert.deepEqual(JSON.parse(options.body), {
+        name: "large.pdf",
+        size: 9,
+      });
+      return response({ id: "test-parts", partBytes: 4 }, 201);
+    }
+    if (route.endsWith("/complete"))
+      return response(
+        { _id: "file", name: "large.pdf", size: 9, pages: 1 },
+        201,
+      );
+    assert.equal(options.headers["Content-Type"], "application/octet-stream");
+    const part = Number(route.split("/").at(-1));
+    if (part === 1 && offline) throw new TypeError("offline");
+    parts.push([part, Array.from(new Uint8Array(options.body))]);
+    return response({ ok: true });
+  };
+  await assert.rejects(
+    api.uploadPrintPdf(asset, 3, (value) => progress.push(value)),
+    /Cannot reach PaPrint/,
+  );
+  offline = false;
+  const result = await api.uploadPrintPdf(asset, 3, (value) =>
+    progress.push(value),
+  );
+  assert.equal(starts, 1);
+  assert.deepEqual(parts, [
+    [0, [1, 2, 3, 4]],
+    [1, [5, 6, 7, 8]],
+    [2, [9]],
+  ]);
+  assert.deepEqual(progress, [44, 89, 100]);
+  assert.equal(result[0]._id, "file");
+});
+
 test("real API rejects a delayed old-account response after a different login", async () => {
   await api.acceptAccount({ token: "old-token", user: { id: "old-account" } });
   const pending = deferred();

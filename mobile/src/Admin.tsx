@@ -24,6 +24,8 @@ import { AppearanceSettings } from "./AppearanceSettings";
 import { LocationReviews } from "./LocationReviews";
 import { AdminCommissions } from "./Commissions";
 import { CashDisputes } from "./CashDisputes";
+import { OwnerIdPhoto } from "./OwnerIdPhoto";
+import { ownerIdSides } from "./ownerForm";
 import { shopMapUrl, shopHours } from "./shopDiscovery";
 
 const filters = ["submitted", "approved", "rejected", "draft"] as const;
@@ -389,17 +391,31 @@ function Registrations({
                   }
                 />
                 <View style={s.rule} />
-                <Text style={s.cardTitle}>Registration documents</Text>
-                {selected.documents?.length ? (
-                  selected.documents.map((document) => (
+                <Text style={s.cardTitle}>Owner ID photos</Text>
+                {!!selected.ownerIdPhotos?.length && selected.registrationStatus === "submitted" && (
+                  <Text style={s.small}>Check that both photos show the same valid ID and match the shop owner.</Text>
+                )}
+                {ownerIdSides.map((side) => {
+                  const photo = selected.ownerIdPhotos?.find((image) => image.side === side);
+                  return photo ? (
+                    <View key={photo._id} style={{ gap: 6 }}>
+                      <Text style={s.fieldLabel}>{side === "front" ? "Front of ID" : "Back of ID"}</Text>
+                      <OwnerIdPhoto base={`/admin/shops/${selected._id}/owner-id`} photo={photo} />
+                    </View>
+                  ) : null;
+                })}
+                {!selected.ownerIdPhotos?.length && <Text style={s.small}>No owner ID photos on file.</Text>}
+                {!!selected.documents?.length && (
+                  <>
+                  <Text style={s.cardTitle}>Previously submitted documents</Text>
+                  {selected.documents.map((document) => (
                     <RegistrationDocument
                       key={document._id}
                       shopId={selected._id}
                       document={document}
                     />
-                  ))
-                ) : (
-                  <Text style={s.small}>No documents on file.</Text>
+                  ))}
+                  </>
                 )}
                 {selected.registrationStatus === "submitted" && (
                   <>

@@ -37,7 +37,7 @@ Exact Figma SVGs are bundled in mobile/assets/figma; no temporary remote Figma a
 
 Checkout offers cash on pickup only, with no online payment choice or QR screen. The assigned owner confirms receipt before collection. Old GCash links redirect to order review; the API continues to reject GCash bookings.
 
-Uploads remain validated PDFs with accurate page counts: 3 MB in the hosted/local UI preview, 15 MB with the standalone demo API. The wireframe's DOCX/JPG/PNG and 25 MB text is replaced with the real supported limits. Finishing currently supports No binding.
+Customers can upload up to five PDFs per booking, with a 25 MB limit per PDF. PaPrint validates each PDF and reads its page count. Finishing currently supports No binding.
 
 Administrators review submitted partners in a responsive approval dashboard; owners cannot self-approve. Rejected registrations show a reason and can be corrected/resubmitted. Approved owners control operating hours, contact, rates and open/closed status; approved identity documents remain locked. Password recovery/email verification, public legal terms, and document retention/account deletion workflows remain future work. No social login is included.
 

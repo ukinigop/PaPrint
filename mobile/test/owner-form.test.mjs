@@ -72,11 +72,11 @@ test("document-only version changes preserve local business edits", () => {
   assert.equal(next.conflict, false);
   assert.equal(next.values.name, "New legal name");
 });
-test("registration forward steps save edits and review requires three documents", async () => {
+test("registration forward steps save edits and review requires both ID sides", async () => {
   let saves = 0;
   const save = async () => {
     saves++;
-    return { ...shop, documents: [{}, {}, {}] };
+    return { ...shop, ownerIdPhotos: [{ side: "front" }, { side: "back" }] };
   };
   assert.equal(
     await prepareRegistrationStep(registrationSteps[1], save),
@@ -92,9 +92,10 @@ test("registration forward steps save edits and review requires three documents"
   await assert.rejects(
     prepareRegistrationStep(registrationSteps[2], async () => ({
       ...shop,
-      documents: [{}],
+      ownerIdPhotos: [{ side: "front" }],
+      documents: [{}, {}, {}],
     })),
-    { code: "MISSING_REGISTRATION_DOCUMENTS" },
+    { code: "MISSING_OWNER_ID_PHOTOS" },
   );
   await assert.rejects(
     prepareRegistrationStep(registrationSteps[1], async () => {

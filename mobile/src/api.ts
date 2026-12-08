@@ -117,7 +117,11 @@ export async function request<T>(
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), 30000);
   try {
-    const response = await fetch(`${baseUrl}/api${route}`, {
+    const send = Platform.OS !== "web" && options.body instanceof ArrayBuffer
+      ? (await import("expo/fetch")).fetch
+      : fetch;
+    requireCurrent(current);
+    const response = await send(`${baseUrl}/api${route}`, {
       ...options,
       signal: controller.signal,
       headers: {
@@ -174,7 +178,7 @@ export async function ensureSession() {
   await AsyncStorage.setItem("paprint.session", token);
 }
 export async function uploadFiles<T = PrintFile[]>(
-  assets: DocumentPickerAsset[],
+  assets: Pick<DocumentPickerAsset, "uri" | "name" | "file">[],
   route = "/uploads",
 ): Promise<T> {
   const current = captureSession();
@@ -194,6 +198,79 @@ export async function uploadFiles<T = PrintFile[]>(
   }
   requireCurrent(current);
   return request(route, { method: "POST", body: form });
+}
+
+type PdfTransfer = { id: string; partBytes: number; nextPart: number; isCurrent: () => boolean };
+const pdfTransfers = new WeakMap<DocumentPickerAsset, PdfTransfer>();
+
+async function retryPdfRequest<T>(send: () => Promise<T>, current: () => boolean) {
+  try {
+    return await send();
+  } catch (error) {
+    requireCurrent(current);
+    const status = (error as { status?: number }).status;
+    if (status && status < 500) throw error;
+    return send();
+  }
+}
+
+export async function uploadPrintPdf(
+  asset: DocumentPickerAsset,
+  directLimit: number,
+  onProgress: (percent: number) => void,
+): Promise<PrintFile[]> {
+  const current = captureSession();
+  if (asset.size != null && asset.size < directLimit) return uploadFiles([asset]);
+  const nativeFile = Platform.OS !== "web" ? new (await import("expo-file-system")).File(asset.uri) : null;
+  const webFile = Platform.OS === "web" ? asset.file ?? await (await fetch(asset.uri)).blob() : null;
+  const size = webFile?.size ?? nativeFile?.size ?? 0;
+  requireCurrent(current);
+  if (size < directLimit) return uploadFiles([asset]);
+
+  let transfer = pdfTransfers.get(asset);
+  if (!transfer?.isCurrent()) {
+    const started = await request<{ id: string; partBytes: number }>("/uploads/chunked", {
+      method: "POST",
+      body: JSON.stringify({ name: asset.name, size }),
+    });
+    transfer = { ...started, nextPart: 0, isCurrent: current };
+    pdfTransfers.set(asset, transfer);
+  }
+
+  const root = `/uploads/chunked/${encodeURIComponent(transfer.id)}`;
+  const partSize = transfer.partBytes;
+  const handle = nativeFile?.open();
+  try {
+    if (handle) handle.offset = transfer.nextPart * partSize;
+    for (let start = transfer.nextPart * partSize; start < size; start += partSize) {
+      requireCurrent(current);
+      const end = Math.min(start + partSize, size);
+      const body = handle
+        ? handle.readBytes(end - start).buffer
+        : await webFile!.slice(start, end).arrayBuffer();
+      requireCurrent(current);
+      await retryPdfRequest(() => request(`${root}/parts/${start / partSize}`, {
+        method: "PUT", headers: { "Content-Type": "application/octet-stream" }, body,
+      }), current);
+      transfer.nextPart++;
+      onProgress(Math.round(end * 100 / size));
+    }
+    const uploaded = await retryPdfRequest(() => request<PrintFile>(`${root}/complete`, { method: "POST" }), current);
+    pdfTransfers.delete(asset);
+    return [uploaded];
+  } catch (error) {
+    if ((error as { status?: number }).status === 404) pdfTransfers.delete(asset);
+    throw error;
+  } finally {
+    handle?.close();
+  }
+}
+export function privateImageSource(route: string) {
+  return { uri: `${baseUrl}/api${route}`, headers: { Authorization: `Bearer ${token}` } };
+}
+
+export function shopPhotoUrl(shopId: string, photoId: string) {
+  return `${baseUrl}/api/shops/${encodeURIComponent(shopId)}/photos/${encodeURIComponent(photoId)}`;
 }
 export async function openPrintFile(
   orderId: string,

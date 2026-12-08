@@ -1,13 +1,13 @@
 # PaPrint
 
-For hosted deployment, follow [the Vercel setup guide](docs/VERCEL_DEPLOYMENT.md). The repository root is configured to deploy the web app and API together, using MongoDB Atlas/GridFS for private PDF storage. Hosted uploads support 3 MB per PDF; local demo uploads support 15 MB.
+For hosted deployment, follow [the Vercel setup guide](docs/VERCEL_DEPLOYMENT.md). The repository root is configured to deploy the web app and API together, using MongoDB Atlas/GridFS for private PDF storage. The app supports print PDFs up to 25 MB on both Vercel and the local demo.
 
 A mobile printing-booking app built with React Native + Expo Router, Express, Node.js, and MongoDB. The UI follows the PaPrint Figma wireframes: muted teal, soft gray neumorphic surfaces, Manrope typography, Home / Shops / Orders / Profile, and a responsive shop-owner workspace.
 
 ## Implemented MVP
 
 1. **Choose a shop:** search sample Naga shops, filter open shops, and view per-page prices. Closed shops cannot receive bookings.
-2. **Upload files:** select up to five PDFs, 15 MB each. The API validates the PDF and extracts its real page count. Uploads are private and accessible through an authorized order only.
+2. **Upload files:** select up to five PDFs, 25 MB each. The API validates the PDF and extracts its real page count. Uploads are private and accessible through an authorized order only.
 3. **Print options:** A4 / Letter / Legal, black & white / color, single / double-sided, 1–100 copies, and optional instructions.
 4. **Finalize the order:** review a server-calculated price, confirm the booking, retain the order in MongoDB, and track its status and pickup code. Retrying the same confirmation cannot create duplicate orders.
 5. **Pickup notification:** staff mark an order ready; a durable notification appears in the customer's inbox. Device notifications and Expo push registration are implemented, with setup requirements below.
@@ -61,7 +61,7 @@ For browser previews on a different hostname, set `CORS_ORIGIN` in `server/.env`
 5. In Profile, update your name, default paper size, and reduced-motion preference; save and reload to verify persistence.
 6. Sign out, sign in again, and verify that your account still owns the order.
 
-To use the shop workspace, create a **Shop owner** account. Save business details, upload 3 registration PDFs, and submit for review. A PaPrint admin reviews the registration in the approval dashboard. Rejected owners can correct details and replace documents before resubmitting. Approved owners open their shop from Shop profile and can update operating hours, contact and rates. See [local pilot setup](docs/PILOT_SETUP.md) for admin promotion, approval and operating controls. Approved owners can view only their own shop's orders and private PDFs, move orders through Preparing → Printing → Done, confirm pickup payment, and mark them collected. The UI maps the existing stored Queued / Ready for pickup statuses to Preparing / Done. PaPrint does not directly control a printer.
+To use the shop workspace, create a **Shop owner** account. Save business details, upload front and back photos of the same valid owner ID, and submit for review. A PaPrint admin reviews the registration in the approval dashboard. Rejected owners can correct details and replace ID photos before resubmitting. Approved owners manage operating hours, contact details, rates, and public photos in Shop profile, where they can also preview their customer card. See [local pilot setup](docs/PILOT_SETUP.md) for admin promotion, approval and operating controls. Approved owners can view only their own shop's orders and private PDFs, move orders through Preparing → Printing → Done, confirm pickup payment, and mark them collected. The UI maps the existing stored Queued / Ready for pickup statuses to Preparing / Done. PaPrint does not directly control a printer.
 
 See [accounts and motion](docs/ACCOUNTS_AND_MOTION.md) for account behavior, storage, motion, and the deferred features.
 

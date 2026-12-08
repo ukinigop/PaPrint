@@ -53,7 +53,7 @@ Keep `JWT_SECRET` stable across redeployments so existing sessions retain access
 
 For a clean replacement of the guest/PIN prototype, select a fresh database name in `MONGODB_URI` on the same Atlas cluster. This leaves the old database available for recovery. Do not put credentials in Git. Preserve `JWT_SECRET`, keep `ENABLE_LEGACY_SHOP_ACCESS` unset/false, and leave sample seeding disabled.
 
-Create a customer account for the reviewer, then run the admin promotion command from [pilot setup](PILOT_SETUP.md) against that explicitly selected hosted database. Sign in again to open the admin dashboard. Owners register and submit three PDFs for approval, then open their approved shop. The local demo credentials are never created by the hosted API.
+Create a customer account for the reviewer, then run the admin promotion command from [pilot setup](PILOT_SETUP.md) against that explicitly selected hosted database. Sign in again to open the admin dashboard. Owners register and submit front and back photos of the same valid ID for approval, then open their approved shop. The local demo credentials are never created by the hosted API.
 
 ## 6. Deploy and verify
 
@@ -80,7 +80,7 @@ Set `EXPO_PUBLIC_API_URL=https://YOUR-DOMAIN` in `mobile/.env`, restart Expo, an
 
 ## Upload and prototype limits
 
-Vercel has a 4.5 MB function request/response limit. Hosted uploads are restricted to **3 MB per PDF**, sent one at a time with a maximum of five documents per booking. The API reports the limit to the UI; the local demo retains 15 MB. Supporting larger hosted documents will require direct private object-storage uploads and streamed downloads rather than this function upload flow.
+PaPrint supports up to **five print PDFs per booking, 25 MB each**. The hosted app sends PDFs of 3 MB or more in 2 MiB requests to stay within Vercel’s default 4.5 MB function request limit. MongoDB expires unfinished upload parts after one hour. The API validates and assembles the original PDF before it can be booked, then streams previews and downloads to authorized users. The local demo accepts the same 25 MB limit. ID and shop photos have their own 3 MB limit.
 
 The customer app uses email accounts and persistent sessions. The owner workspace checks account ownership against MongoDB. The legacy staff API is disabled by default; enable it explicitly only for local compatibility testing. Administrators approve or reject partner registrations in the approval dashboard; see [pilot setup](PILOT_SETUP.md) to promote a reviewer account. Email verification and password recovery are not implemented yet. It is ready for an MVP demonstration, not public customer onboarding. In-memory rate limiting is best-effort per Vercel instance; configure Vercel Firewall rules for shared abuse protection. Background phone push still needs Expo push credentials; the in-app notification flow works without them. Existing upstream Expo dependency advisories remain documented in the main README.
 

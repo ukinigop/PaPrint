@@ -3,10 +3,13 @@ import { Shop, User } from "./models.js";
 import { coordinatesSchema } from "./shop-location.js";
 import { installCommissionAdmin } from "./commissions.js";
 import { installCashReviewAdmin } from "./cash-confirmations.js";
+import { sendOwnerIdPhoto } from "./shop-photos.js";
 const fail = (status, message) => Object.assign(new Error(message), { status });
 export const safeRegistration = (shop) =>
   shop && {
     ...shop.toObject(),
+    ownerIdPhotos: shop.ownerIdPhotos?.map((photo) => ({ _id: photo.id, side: photo.side })),
+    photos: shop.photos.map((photo) => ({ _id: photo.id })),
     documents: shop.documents.map((d) => ({
       _id: d.id,
       name: d.name,
@@ -27,7 +30,7 @@ export function installAdmin(app, { auth, fileStorage }) {
   installCashReviewAdmin(app);
   const registration = async (req, res, next) => {
     if (!/^[a-f\d]{24}$/i.test(req.params.id)) throw fail(400, "Invalid shop.");
-    req.shop = await Shop.findOne({ _id: req.params.id, deletedAt: null });
+    req.shop = await Shop.findOne({ _id: req.params.id, deletedAt: null }).select("+ownerIdPhotos");
     if (!req.shop) throw fail(404, "Shop not found.");
     next();
   };
@@ -152,6 +155,11 @@ export function installAdmin(app, { auth, fileStorage }) {
     },
   );
   app.get(
+    "/api/admin/shops/:id/owner-id/:side/:photoId",
+    registration,
+    (req, res) => sendOwnerIdPhoto(req, res, fileStorage),
+  );
+  app.get(
     "/api/admin/shops/:id/documents/:documentId",
     registration,
     async (req, res) => {
@@ -228,7 +236,7 @@ export function installAdmin(app, { auth, fileStorage }) {
         },
       },
       { new: true },
-    );
+    ).select("+ownerIdPhotos");
     if (!updated)
       throw fail(409, "Registration changed. Refresh before reviewing again.");
     res.json(safeRegistration(updated));

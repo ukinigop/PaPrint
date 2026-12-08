@@ -31,6 +31,14 @@
       "expo-router",
       "expo-image",
       [
+        "expo-image-picker",
+        {
+          "photosPermission": "Allow PaPrint to select your owner ID and shop photos.",
+          "cameraPermission": false,
+          "microphonePermission": false
+        }
+      ],
+      [
         "expo-location",
         {
           "locationWhenInUsePermission": "Allow PaPrint to find printing shops near you."

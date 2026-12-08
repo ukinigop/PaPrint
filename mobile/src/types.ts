@@ -8,6 +8,8 @@ export type Account = {
   defaultPaper: "A4" | "Letter" | "Legal";
   reducedMotion: boolean;
 };
+export type OwnerIdSide = "front" | "back";
+
 export type Shop = {
   _id: string;
   __v?: number;
@@ -54,6 +56,8 @@ export type Shop = {
   representative?: string;
   email?: string;
   documents?: { _id: string; name: string; size: number }[];
+  ownerIdPhotos?: { _id: string; side: OwnerIdSide }[];
+  photos?: { _id: string }[];
 };
 export type PrintFile = {
   _id: string;

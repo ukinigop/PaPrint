@@ -4,9 +4,8 @@ import helmet from "helmet";
 import rateLimit from "express-rate-limit";
 import jwt from "jsonwebtoken";
 import multer from "multer";
-import { PDFDocument } from "pdf-lib";
 import { randomUUID, randomInt } from "node:crypto";
-import { diskStorage } from "./storage.js";
+import { diskStorage, sendPrivatePdf } from "./storage.js";
 import { Shop, Upload, Order, Device, AccountSession, User } from "./models.js";
 import { installAccounts } from "./accounts.js";
 import { installWorkspace } from "./workspace.js";
@@ -19,6 +18,8 @@ import {
 import { bookingSchema, price } from "./domain.js";
 import { installMaps } from "./maps.js";
 import { installPdfPreview } from "./pdf-preview.js";
+import { installPublicShopPhotos } from "./shop-photos.js";
+import { installChunkedPdfUploads, maxPdfBytes, pdfPageCount, uploadSummary } from "./pdf-uploads.js";
 import { confirmShopCash, disputeCashPickup, finalizeDueCash, installCashSweep, reportCashPickup } from "./cash-confirmations.js";
 
 const fail = (status, message) => Object.assign(new Error(message), { status });
@@ -28,7 +29,8 @@ export function createApp({
   enableLegacyShopAccess = false,
   uploadDir,
   fileStorage = diskStorage(uploadDir),
-  maxUploadBytes = 15 * 1024 * 1024,
+  maxUploadBytes = maxPdfBytes,
+  maxDirectUploadBytes = maxUploadBytes,
   trustProxy = false,
   pushSender = defaultPushSender,
   corsOrigin = "http://localhost:8081",
@@ -44,6 +46,7 @@ export function createApp({
           // The owner print preview embeds an authenticated, locally created PDF blob.
           frameSrc: ["'self'", "blob:"],
           objectSrc: ["blob:"],
+          imgSrc: ["'self'", "data:", "blob:"],
         },
       },
     }),
@@ -104,12 +107,12 @@ export function createApp({
   installWorkspace(app, {
     auth,
     fileStorage,
-    maxUploadBytes,
     notifyPickup: (order) => sendPickup(order, pushSender),
   });
+  installPublicShopPhotos(app, fileStorage);
   app.get("/api/health", (req, res) => res.json({ ok: true }));
   app.get("/api/config", (req, res) =>
-    res.json({ maxUploadBytes, maxFiles: 5 }),
+    res.json({ maxUploadBytes, maxDirectUploadBytes, maxFiles: 5 }),
   );
   app.post(
     "/api/session",
@@ -218,9 +221,10 @@ export function createApp({
       })),
     );
   });
+  installChunkedPdfUploads(app, { auth, customer, fileStorage, maxUploadBytes });
   const upload = multer({
     storage: multer.memoryStorage(),
-    limits: { fileSize: maxUploadBytes, files: 5 },
+    limits: { fileSize: maxDirectUploadBytes, files: 5 },
   });
   app.post(
     "/api/uploads",
@@ -229,26 +233,14 @@ export function createApp({
     upload.array("files", 5),
     async (req, res) => {
       if (!req.files?.length) throw fail(400, "Choose at least one PDF file.");
-      if (req.files.reduce((sum, file) => sum + file.size, 0) > maxUploadBytes)
+      if (req.files.reduce((sum, file) => sum + file.size, 0) > maxDirectUploadBytes)
         throw fail(
           400,
           "Upload files one at a time so the request stays within the upload limit.",
         );
       const prepared = [];
-      for (const file of req.files) {
-        if (
-          !file.originalname.toLowerCase().endsWith(".pdf") ||
-          !file.buffer.subarray(0, 1024).includes(Buffer.from("%PDF-"))
-        )
-          throw fail(400, "Only valid PDF files are supported.");
-        try {
-          const pdf = await PDFDocument.load(file.buffer);
-          if (!pdf.getPageCount()) throw new Error();
-          prepared.push({ file, pages: pdf.getPageCount() });
-        } catch {
-          throw fail(400, "One PDF cannot be read. Use a valid, unlocked PDF.");
-        }
-      }
+      for (const file of req.files)
+        prepared.push({ file, pages: await pdfPageCount(file.originalname, file.buffer) });
       const written = [],
         records = [];
       try {
@@ -272,14 +264,7 @@ export function createApp({
         await Upload.deleteMany({ _id: { $in: records.map((r) => r.id) } });
         throw error;
       }
-      res.status(201).json(
-        records.map((f) => ({
-          _id: f.id,
-          name: f.name,
-          pages: f.pages,
-          size: f.size,
-        })),
-      );
+      res.status(201).json(records.map(uploadSummary));
     },
   );
   async function prepare(req) {
@@ -382,13 +367,7 @@ export function createApp({
       owner: req.user.id,
     });
     if (!file) throw fail(404, "File not found.");
-    res.set("Content-Type", "application/pdf");
-    res.set("Cache-Control", "private, no-store");
-    res.set(
-      "Content-Disposition",
-      `inline; filename*=UTF-8''${encodeURIComponent(file.name)}`,
-    );
-    res.send(await fileStorage.read(file.path));
+    await sendPrivatePdf(res, fileStorage, file, "inline");
   });
   app.get("/api/orders", auth, async (req, res) => {
     const filter =
@@ -413,12 +392,7 @@ export function createApp({
       throw fail(404, "File not found.");
     const file = await Upload.findById(validId(req.params.fileId));
     if (!file) throw fail(404, "File not found.");
-    res.set("Content-Type", "application/pdf");
-    res.set(
-      "Content-Disposition",
-      `attachment; filename*=UTF-8''${encodeURIComponent(file.name)}`,
-    );
-    res.send(await fileStorage.read(file.path));
+    await sendPrivatePdf(res, fileStorage, file);
   });
   app.patch("/api/orders/:id/status", auth, merchant, async (req, res) => {
     res.json(
@@ -473,6 +447,7 @@ export function createApp({
     res.json({ ok: true });
   });
   app.use((error, req, res, next) => {
+    if (res.headersSent || res.destroyed) return next(error);
     const status =
       error instanceof multer.MulterError
         ? 400
@@ -483,7 +458,7 @@ export function createApp({
     res.status(status).json({
       message:
         error instanceof multer.MulterError
-          ? `Upload up to 5 PDFs, each no larger than ${maxUploadBytes / 1024 / 1024} MB.`
+          ? `This upload request accepts up to ${maxDirectUploadBytes / 1024 / 1024} MB. Use the latest PaPrint app for larger PDFs.`
           : error.name === "VersionError"
             ? "Registration changed. Refresh and try again."
             : status === 500

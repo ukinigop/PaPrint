@@ -6,8 +6,9 @@ import path from "node:path";
 import mongoose from "mongoose";
 import { MongoMemoryServer } from "mongodb-memory-server";
 import request from "supertest";
-import { PDFDocument } from "pdf-lib";
-import { randomUUID } from "node:crypto";
+import { PDFDocument, PDFName } from "pdf-lib";
+import sharp from "sharp";
+import { createHash, randomUUID } from "node:crypto";
 import { createApp } from "../src/app.js";
 import { gridFsStorage } from "../src/storage.js";
 import express from "express";
@@ -30,6 +31,27 @@ let mongo,
   key;
 const delivered = [];
 const auth = (token) => ({ Authorization: `Bearer ${token}` });
+const photoFixture = (background) =>
+  sharp({ create: { width: 120, height: 80, channels: 3, background } })
+    .png()
+    .toBuffer();
+async function uploadIdSide(
+  app,
+  token,
+  side,
+  color = side === "front" ? "#225cbb" : "#19784f",
+) {
+  return request(app)
+    .post(`/api/workspace/owner-id/${side}`)
+    .set(auth(token))
+    .attach("files", await photoFixture(color), `${side}.png`);
+}
+async function uploadOwnerId(app, token) {
+  assert.equal((await uploadIdSide(app, token, "front")).status, 201);
+  const back = await uploadIdSide(app, token, "back");
+  assert.equal(back.status, 201);
+  return back.body;
+}
 before(async () => {
   mongo = await MongoMemoryServer.create();
   await mongoose.connect(mongo.getUri());
@@ -407,7 +429,8 @@ test("Vercel entry point connects to MongoDB and serves API routes", async () =>
     entry.use(hostedHandler);
     await request(entry).get("/api/health").expect(200, { ok: true });
     const config = await request(entry).get("/api/config").expect(200);
-    assert.equal(config.body.maxUploadBytes, 3 * 1024 * 1024);
+    assert.equal(config.body.maxUploadBytes, 25 * 1024 * 1024);
+    assert.equal(config.body.maxDirectUploadBytes, 3 * 1024 * 1024);
     const shops = await request(entry)
       .get("/api/shops")
       .set(auth(customer))
@@ -620,6 +643,10 @@ test("account orders survive new logins, stay private, and revoked tokens cannot
 });
 
 test("owner registrations stay private and cannot self-approve", async () => {
+  const app = createApp({
+    secret: "test-secret-with-at-least-32-characters",
+    uploadDir: folder,
+  });
   const signup = await request(app).post("/api/auth/signup").send({
     name: "Shop Owner",
     email: "owner-workspace@example.test",
@@ -673,18 +700,41 @@ test("owner registrations stay private and cannot self-approve", async () => {
     ).status,
     400,
   );
-  const docs = await request(app)
-    .post("/api/workspace/documents")
+  await request(app)
+    .post("/api/workspace/owner-id/front")
     .set(auth(token))
-    .attach("files", pdf, "permit.pdf")
-    .attach("files", pdf, "registration.pdf")
-    .attach("files", pdf, "owner-id.pdf");
-  assert.equal(docs.status, 201);
-  assert.equal(docs.body.documents.length, 3);
+    .attach("files", pdf, "wrong.jpg")
+    .expect(400);
+  const front = await uploadIdSide(app, token, "front");
+  assert.equal(front.status, 201);
+  const pendingId = await request(app)
+    .post("/api/workspace/submit")
+    .set(auth(token))
+    .send({ confirm: true })
+    .expect(400);
+  assert.match(pendingId.body.message, /front and back/);
+  assert.equal((await uploadIdSide(app, token, "back", "#225cbb")).status, 400);
+  const back = await uploadIdSide(app, token, "back");
+  assert.equal(back.status, 201);
+  const docs = back.body;
+  assert.deepEqual(docs.ownerIdPhotos.map((photo) => photo.side).sort(), [
+    "back",
+    "front",
+  ]);
   assert.equal(
-    docs.body.documents.some((d) => d.path),
+    docs.ownerIdPhotos.some((photo) => photo.path || photo.digest),
     false,
   );
+  assert.equal(docs.documents.length, 0);
+  const frontUrl = `/api/workspace/owner-id/front/${front.body.ownerIdPhotos[0]._id}`;
+  await request(app).get(frontUrl).expect(401);
+  await request(app).get(frontUrl).set(auth(customer)).expect(403);
+  await request(app)
+    .get(frontUrl)
+    .set(auth(token))
+    .expect(200)
+    .expect("Content-Type", /image\/jpeg/)
+    .expect("Cache-Control", "private, no-store");
   const submitted = await request(app)
     .post("/api/workspace/submit")
     .set(auth(token))
@@ -976,7 +1026,7 @@ test("admin promotion is explicit, revokes sessions and cannot elevate owners or
     .expect(401);
 });
 
-test("partner rejection, private document replacement, resubmission and approval form a complete flow", async () => {
+test("partner rejection, private owner ID photo replacement, resubmission and approval form a complete flow", async () => {
   const admin = (
     await request(app)
       .post("/api/auth/login")
@@ -1011,17 +1061,9 @@ test("partner rejection, private document replacement, resubmission and approval
       .send(details)
       .expect(200)
   ).body;
-  const uploaded = (
-    await request(app)
-      .post("/api/workspace/documents")
-      .set(auth(owner))
-      .attach("files", pdf, "permit.pdf")
-      .attach("files", pdf, "proof.pdf")
-      .attach("files", pdf, "id.pdf")
-      .expect(201)
-  ).body;
+  const uploaded = await uploadOwnerId(app, owner);
   const url = `/api/admin/shops/${draft._id}`;
-  const docUrl = `${url}/documents/${uploaded.documents[0]._id}`;
+  const docUrl = `${url}/owner-id/front/${uploaded.ownerIdPhotos.find((photo) => photo.side === "front")._id}`;
   await request(app).get(url).expect(401);
   await request(app).get(docUrl).set(auth(owner)).expect(403);
   await request(app).get(docUrl).set(auth(customer)).expect(403);
@@ -1029,9 +1071,9 @@ test("partner rejection, private document replacement, resubmission and approval
     .get(docUrl)
     .set(auth(admin))
     .expect(200)
-    .expect("Content-Type", /pdf/);
+    .expect("Content-Type", /image\/jpeg/);
   await request(app)
-    .get(`${url}/documents/000000000000000000000000`)
+    .get(`${url}/owner-id/front/000000000000000000000000`)
     .set(auth(admin))
     .expect(404);
   await request(app)
@@ -1068,7 +1110,7 @@ test("partner rejection, private document replacement, resubmission and approval
       .set(auth(admin))
       .send({
         decision: "rejected",
-        reason: "Replace the blurred permit",
+        reason: "Replace the blurred ID front",
         submissionVersion: 1,
       })
       .expect(200)
@@ -1097,23 +1139,13 @@ test("partner rejection, private document replacement, resubmission and approval
   assert.equal(
     (await request(app).get("/api/workspace").set(auth(owner))).body
       .rejectionReason,
-    "Replace the blurred permit",
+    "Replace the blurred ID front",
   );
-  await request(app)
-    .delete(`/api/workspace/documents/${uploaded.documents[0]._id}`)
-    .set(auth(owner))
-    .expect(200);
+  assert.equal(
+    (await uploadIdSide(app, owner, "front", "#ffdd22")).status,
+    201,
+  );
   await request(app).get(docUrl).set(auth(admin)).expect(404);
-  await request(app)
-    .post("/api/workspace/submit")
-    .set(auth(owner))
-    .send({ confirm: true })
-    .expect(400);
-  await request(app)
-    .post("/api/workspace/documents")
-    .set(auth(owner))
-    .attach("files", pdf, "clear-permit.pdf")
-    .expect(201);
   submitted = (
     await request(app)
       .post("/api/workspace/submit")
@@ -1157,15 +1189,7 @@ test("partner rejection, private document replacement, resubmission and approval
     .set(auth(owner))
     .send(details)
     .expect(409);
-  await request(app)
-    .delete(`/api/workspace/documents/${uploaded.documents[1]._id}`)
-    .set(auth(owner))
-    .expect(409);
-  await request(app)
-    .post("/api/workspace/documents")
-    .set(auth(owner))
-    .attach("files", pdf, "extra.pdf")
-    .expect(409);
+  assert.equal((await uploadIdSide(app, owner, "back", "#ffdd22")).status, 409);
   // Authorization follows the database rather than the role returned at login.
   await User.updateOne(
     { email: "reviewer@example.test" },
@@ -1484,15 +1508,7 @@ test("registration submission refuses details changed after review", async () =>
     .set(auth(account.token))
     .send(details)
     .expect(200);
-  const reviewed = (
-    await request(reviewApp)
-      .post("/api/workspace/documents")
-      .set(auth(account.token))
-      .attach("files", pdf, "permit.pdf")
-      .attach("files", pdf, "registration.pdf")
-      .attach("files", pdf, "id.pdf")
-      .expect(201)
-  ).body;
+  const reviewed = await uploadOwnerId(reviewApp, account.token);
   const changed = (
     await request(reviewApp)
       .put("/api/workspace")
@@ -1809,4 +1825,180 @@ test("commission statements reconcile booked rates, pickup payments and audited 
     .expect(200);
   assert.equal((await statement()).summary.balance, current.summary.balance);
   assert.equal((await statement()).summary.removed, true);
+});
+
+test("shop gallery uses approved public JPEGs and keeps owner IDs private", async () => {
+  const media = createApp({
+    secret: "test-secret-with-at-least-32-characters",
+    fileStorage: gridFsStorage(),
+  });
+  const login = async (email, password) =>
+    (
+      await request(media)
+        .post("/api/auth/login")
+        .send({ email, password })
+        .expect(200)
+    ).body.token;
+  const owner = await login("pilot-owner@example.test", "Strong-password-123");
+  const otherOwner = await login(
+    "owner-workspace@example.test",
+    "A-safe-preview-password",
+  );
+  const input = await sharp(await photoFixture("#6a2719"))
+    .withMetadata()
+    .jpeg()
+    .toBuffer();
+  const upload = (token) =>
+    request(media)
+      .post("/api/workspace/photos")
+      .set(auth(token))
+      .attach("files", input, "storefront.jpg");
+  await upload(customer).expect(403);
+  const added = (await upload(owner).expect(201)).body;
+  const [cover] = added.photos;
+  assert.deepEqual(Object.keys(cover), ["_id"]);
+  const list = (
+    await request(media).get("/api/shops").set(auth(customer)).expect(200)
+  ).body;
+  const listed = list.find((entry) => entry._id === added._id);
+  assert.deepEqual(listed.photos, [cover]);
+  assert.equal(listed.ownerIdPhotos, undefined);
+  const path = `/api/shops/${added._id}/photos`;
+  const response = await request(media)
+    .get(`${path}/${cover._id}`)
+    .expect(200)
+    .expect("Content-Type", /image\/jpeg/);
+  assert.equal((await sharp(response.body).metadata()).exif, undefined);
+  await request(media).get(`${path}/${added.ownerIdPhotos[0]._id}`).expect(404);
+  await request(media)
+    .delete(`/api/workspace/photos/${cover._id}`)
+    .set(auth(otherOwner))
+    .expect(404);
+  const second = (await upload(owner).expect(201)).body.photos[1];
+  const removed = (
+    await request(media)
+      .delete(`/api/workspace/photos/${cover._id}`)
+      .set(auth(owner))
+      .expect(200)
+  ).body;
+  assert.deepEqual(removed.photos, [second]);
+  await request(media).get(`${path}/${cover._id}`).expect(404);
+  await request(media).get(`${path}/${second._id}`).expect(200);
+});
+
+test("a nearly 25 MB PDF can resume across API instances and streams unchanged to its print shop", async () => {
+  const hostedSettings = {
+    secret: "test-secret-with-at-least-32-characters",
+    maxDirectUploadBytes: 3 * 1024 * 1024,
+    fileStorage: gridFsStorage(),
+  };
+  const first = createApp(hostedSettings);
+  const second = createApp(hostedSettings);
+  const max = 25 * 1024 * 1024;
+  const large = await PDFDocument.create();
+  const page = large.addPage();
+  const payloadRef = large.context.register(
+    large.context.stream(Buffer.alloc(max - 2048, 0x31)),
+  );
+  page.node.set(PDFName.of("PaPrintTestPayload"), payloadRef);
+  const original = Buffer.from(await large.save({ useObjectStreams: false }));
+  assert.ok(original.length <= max && original.length > max - 4096);
+  const hash = (bytes) => createHash("sha256").update(bytes).digest("hex");
+  const root = "/api/uploads/chunked";
+  await request(first)
+    .post(root)
+    .set(auth(customer))
+    .send({ name: "over.pdf", size: max + 1 })
+    .expect(400);
+  const { body: session } = await request(first)
+    .post(root)
+    .set(auth(customer))
+    .send({ name: "large-print.pdf", size: original.length })
+    .expect(201);
+  const complete = `${root}/${session.id}/complete`;
+  const part = (instance, index, bytes, token = customer) =>
+    request(instance)
+      .put(`${root}/${session.id}/parts/${index}`)
+      .set(auth(token))
+      .type("application/octet-stream")
+      .send(bytes);
+  const firstPart = original.subarray(0, session.partBytes);
+  await part(first, 0, firstPart, other).expect(404);
+  await part(first, 0, firstPart.subarray(1)).expect(400);
+  await part(first, 0, firstPart).expect(200);
+  await part(second, 0, firstPart).expect(200);
+  const changed = Buffer.from(firstPart);
+  changed[0] ^= 1;
+  await part(second, 0, changed).expect(409);
+  await request(second).post(complete).set(auth(customer)).expect(409);
+  await request(second)
+    .get(`/api/uploads/${session.id}/preview`)
+    .set(auth(customer))
+    .expect(404);
+  for (
+    let start = session.partBytes;
+    start < original.length;
+    start += session.partBytes
+  )
+    await part(
+      second,
+      start / session.partBytes,
+      original.subarray(start, start + session.partBytes),
+    ).expect(200);
+  const finishes = await Promise.all(
+    [first, second].map((instance) =>
+      request(instance).post(complete).set(auth(customer)),
+    ),
+  );
+  assert.deepEqual(
+    finishes.map((response) => response.status).sort(),
+    [200, 201],
+  );
+  const uploaded = finishes[0].body;
+  assert.deepEqual(uploaded, {
+    _id: session.id,
+    name: "large-print.pdf",
+    pages: 1,
+    size: original.length,
+  });
+  assert.deepEqual(finishes[1].body, uploaded);
+
+  const preview = `/api/uploads/${uploaded._id}/preview`;
+  await request(second).get(preview).set(auth(other)).expect(404);
+  const customerPreview = await request(second)
+    .get(preview)
+    .set(auth(customer))
+    .expect(200)
+    .expect("Transfer-Encoding", "chunked");
+  assert.equal(hash(customerPreview.body), hash(original));
+  const partner = await Shop.findOne({ name: "Pilot Prints" });
+  await Shop.updateOne({ _id: partner.id }, { open: true });
+  const owner = (
+    await request(second)
+      .post("/api/auth/login")
+      .send({
+        email: "pilot-owner@example.test",
+        password: "Strong-password-123",
+      })
+      .expect(200)
+  ).body.token;
+  const booked = (
+    await request(second)
+      .post("/api/orders")
+      .set(auth(customer))
+      .send({
+        ...payload(),
+        shopId: partner.id,
+        fileIds: [uploaded._id],
+        requestKey: randomUUID(),
+      })
+      .expect(201)
+  ).body;
+  const shopFile = `/api/workspace/orders/${booked._id}/files/${uploaded._id}`;
+  const printed = await request(second)
+    .get(shopFile)
+    .set(auth(owner))
+    .expect(200)
+    .expect("Transfer-Encoding", "chunked");
+  assert.equal(hash(printed.body), hash(original));
 });

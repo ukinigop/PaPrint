@@ -70,7 +70,7 @@ This account is created only by npm run demo in its isolated local database. The
 
 Open the workspace order to start printing, mark Done, confirm the sample pickup payment, and mark collected. Log back into your customer account to see the updates. No real money is processed.
 
-To test business onboarding separately, create another Shop owner account. Fill in business details and upload three sample PDFs, then submit for review. Use the admin approval dashboard to reject/correct/resubmit or approve the partner, then open the approved shop under Shop profile. Follow [pilot setup](PILOT_SETUP.md) to promote a separate reviewer account. The seeded demo owner remains available for quick fulfillment checks.
+To test business onboarding separately, create another Shop owner account. Fill in business details and use two distinct synthetic test photos for the ID front and back, then submit for review. Use the admin approval dashboard to reject/correct/resubmit or approve the partner, then open the approved shop under Shop profile. Follow [pilot setup](PILOT_SETUP.md) to promote a separate reviewer account. The seeded demo owner remains available for quick fulfillment checks.
 
 ## Optional: try a phone
 
@@ -87,7 +87,7 @@ Scan the terminal QR code with your phone. Allow Node.js on your private network
 
 ## Current limits
 
-- Valid unlocked PDFs only, up to five per order; 15 MB per PDF in the standalone demo, 3 MB on Vercel.
+- Valid unlocked PDFs only, up to five per order and 25 MB per PDF in both the standalone demo and hosted app.
 - Checkout supports cash payment on pickup only. The owner confirms payment before collection.
 - Shop approval is manual; the demo owner is already linked to a sample shop.
 - Background push needs Expo project credentials. Order updates work in the app without them.

@@ -1,0 +1,197 @@
+import { createHash } from "node:crypto";
+import multer from "multer";
+import sharp from "sharp";
+import { Shop } from "./models.js";
+
+const fail = (status, message) => Object.assign(new Error(message), { status });
+const imageType = "image/jpeg";
+const maxPhotos = 5;
+const maxPhotoBytes = 3 * 1024 * 1024;
+const idPattern = /^[a-f\d]{24}$/i;
+
+const upload = multer({
+  storage: multer.memoryStorage(),
+  limits: { fileSize: maxPhotoBytes, files: 1, fields: 0 },
+}).single("files");
+
+function uploadPhoto(req, res, next) {
+  upload(req, res, (error) => {
+    next(
+      error instanceof multer.MulterError
+        ? fail(400, "Choose one photo up to 3 MB.")
+        : error,
+    );
+  });
+}
+
+async function normalizePhoto(file, maxEdge) {
+  const input = file?.buffer;
+  if (!input?.length) throw fail(400, "Choose a photo to upload.");
+  const supported =
+    input.subarray(0, 3).equals(Buffer.from([0xff, 0xd8, 0xff])) ||
+    input
+      .subarray(0, 8)
+      .equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])) ||
+    (input.toString("ascii", 0, 4) === "RIFF" &&
+      input.toString("ascii", 8, 12) === "WEBP");
+  if (!supported) throw fail(400, "Use a JPG, PNG, or WebP photo.");
+  try {
+    return await sharp(input, {
+      failOn: "warning",
+      limitInputPixels: 50_000_000,
+    })
+      .rotate()
+      .resize({
+        width: maxEdge,
+        height: maxEdge,
+        fit: "inside",
+        withoutEnlargement: true,
+      })
+      .flatten({ background: "#ffffff" })
+      .jpeg({ quality: 88 })
+      .toBuffer();
+  } catch {
+    throw fail(
+      400,
+      "The photo couldn’t be read. Choose a valid JPG, PNG, or WebP photo.",
+    );
+  }
+}
+
+function photoSide(value) {
+  if (value !== "front" && value !== "back")
+    throw fail(400, "Choose the front or back of the ID.");
+  return value;
+}
+
+export function hasOwnerIdPhotos(shop) {
+  return ["front", "back"].every((side) =>
+    shop.ownerIdPhotos?.some((photo) => photo.side === side),
+  );
+}
+
+export async function sendOwnerIdPhoto(req, res, fileStorage) {
+  const side = photoSide(req.params.side);
+  const photo = req.shop.ownerIdPhotos?.find(
+    (image) => image.side === side && image.id === req.params.photoId,
+  );
+  if (!photo) throw fail(404, "ID photo not found.");
+  res
+    .type(imageType)
+    .set("Cache-Control", "private, no-store")
+    .send(await fileStorage.read(photo.path));
+}
+
+async function removeStoredPhoto(fileStorage, path) {
+  if (!path) return;
+  try {
+    await fileStorage.remove(path);
+  } catch (error) {
+    console.error(
+      "PaPrint could not remove an old photo:",
+      error.code || error.name,
+    );
+  }
+}
+
+export function installWorkspacePhotos(
+  app,
+  { access, editable, approved, safe, fileStorage },
+) {
+  app.get("/api/workspace/owner-id/:side/:photoId", ...access, (req, res) =>
+    sendOwnerIdPhoto(req, res, fileStorage),
+  );
+  app.post(
+    "/api/workspace/owner-id/:side",
+    ...access,
+    editable,
+    uploadPhoto,
+    async (req, res) => {
+      if (!["draft", "rejected"].includes(req.shop.registrationStatus))
+        throw fail(409, "Owner ID photos are locked after submission.");
+      const side = photoSide(req.params.side);
+      const bytes = await normalizePhoto(req.file, 2048);
+      const digest = createHash("sha256").update(bytes).digest("hex");
+      const photos = req.shop.ownerIdPhotos ?? [];
+      if (
+        photos.some((photo) => photo.side !== side && photo.digest === digest)
+      )
+        throw fail(400, "Upload a different photo for each side of the ID.");
+      const previous = photos.find((photo) => photo.side === side);
+      if (previous?.digest === digest) return res.json(safe(req.shop));
+      const path = await fileStorage.put(bytes, imageType);
+      try {
+        req.shop.ownerIdPhotos = [
+          ...photos.filter((photo) => photo.side !== side),
+          { side, path, digest },
+        ];
+        await req.shop.save();
+      } catch (error) {
+        await removeStoredPhoto(fileStorage, path);
+        throw error;
+      }
+      await removeStoredPhoto(fileStorage, previous?.path);
+      res.status(201).json(safe(req.shop));
+    },
+  );
+
+  app.post(
+    "/api/workspace/photos",
+    ...access,
+    editable,
+    approved,
+    uploadPhoto,
+    async (req, res) => {
+      if (req.shop.photos.length >= maxPhotos)
+        throw fail(409, "This shop can have up to 5 photos.");
+      const bytes = await normalizePhoto(req.file, 1440);
+      const path = await fileStorage.put(bytes, imageType);
+      try {
+        req.shop.photos.push({ path });
+        await req.shop.save();
+      } catch (error) {
+        await removeStoredPhoto(fileStorage, path);
+        throw error;
+      }
+      res.status(201).json(safe(req.shop));
+    },
+  );
+
+  app.delete(
+    "/api/workspace/photos/:photoId",
+    ...access,
+    editable,
+    approved,
+    async (req, res) => {
+      if (!idPattern.test(req.params.photoId))
+        throw fail(400, "Invalid shop photo.");
+      const photo = req.shop.photos.id(req.params.photoId);
+      if (!photo) throw fail(404, "Shop photo not found.");
+      const path = photo.path;
+      photo.deleteOne();
+      await req.shop.save();
+      await removeStoredPhoto(fileStorage, path);
+      res.json(safe(req.shop));
+    },
+  );
+}
+
+export function installPublicShopPhotos(app, fileStorage) {
+  app.get("/api/shops/:id/photos/:photoId", async (req, res) => {
+    const { id, photoId } = req.params;
+    if (!idPattern.test(id) || !idPattern.test(photoId))
+      throw fail(404, "Shop photo not found.");
+    const shop = await Shop.findOne({
+      _id: id,
+      deletedAt: null,
+      registrationStatus: "approved",
+    }).select("+photos.path");
+    const photo = shop?.photos.id(photoId);
+    if (!photo) throw fail(404, "Shop photo not found.");
+    res
+      .type(imageType)
+      .set("Cross-Origin-Resource-Policy", "cross-origin")
+      .set("Cache-Control", "public, max-age=0, must-revalidate")
+      .send(await fileStorage.read(photo.path));
+  });
+}

@@ -44,6 +44,7 @@ function useAppState() {
   );
   const [ownerOrders, setOwnerOrders] = useState<Order[]>([]);
   const [maxUploadBytes, setMaxUploadBytes] = useState(3 * 1024 * 1024);
+  const [maxDirectUploadBytes, setMaxDirectUploadBytes] = useState(3 * 1024 * 1024);
   const [draft, setDraft] = useState<Draft>(emptyDraft);
   const [notificationMessage, setNotificationMessage] = useState("");
   const polling = useRef(false);
@@ -130,12 +131,13 @@ function useAppState() {
       const [list, history, config] = await Promise.all([
         api.request<Shop[]>("/shops"),
         api.request<Order[]>("/orders"),
-        api.request<{ maxUploadBytes: number }>("/config"),
+        api.request<{ maxUploadBytes: number; maxDirectUploadBytes?: number }>("/config"),
       ]);
       if (!current()) return;
       setShops(list);
       setOrders(history);
       setMaxUploadBytes(config.maxUploadBytes);
+      setMaxDirectUploadBytes(config.maxDirectUploadBytes ?? config.maxUploadBytes);
       if (currentUser.accountType === "owner") {
         const shop = await api.request<Shop | null>("/workspace");
         if (!current()) return;
@@ -357,6 +359,7 @@ function useAppState() {
     setOwnerOrders: scopedSetter(setOwnerOrders),
     refresh,
     maxUploadBytes,
+    maxDirectUploadBytes,
     draft,
     setDraft: scopedSetter(setDraft),
     begin,

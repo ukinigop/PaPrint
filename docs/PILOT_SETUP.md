@@ -20,16 +20,18 @@ Promotion revokes that account's existing sessions. Sign in again to open **Part
 
 ## Review a partner
 
-An owner saves business details, uploads three valid registration PDFs, and submits the registration. The admin dashboard lists submitted partners and provides private document downloads.
+An owner saves business details, uploads separate front and back photos of the same valid owner ID, and submits the registration. The admin dashboard shows both photos privately for review. Previously submitted applications can still be reviewed using their saved documents.
 
 - **Approve partner** records the decision and keeps the shop closed. The owner must open it under **Shop profile → Operating settings**.
-- **Reject for correction** requires a reason. The owner sees it in registration, can correct details and remove/replace documents, and can resubmit. The reason stays visible until resubmission; review history is retained.
+- **Reject for correction** requires a reason. The owner sees it in registration, can correct details and replace either ID photo, and can resubmit. The reason stays visible until resubmission; review history is retained.
 - Decisions record reviewer, time, and submission version. Duplicate or stale decisions return a conflict; refresh before reviewing again.
-- Approved identity details and registration documents are locked. Owners can change hours, contact number, per-page rates, and open/closed status.
+- Approved identity details and ID photos are locked. Owners can change hours, contact number, per-page rates, and open/closed status.
 - Closing prevents new quotes/bookings, while existing orders can still be downloaded, printed, paid and collected.
 - **Delete shop** is available from the registration details, including Draft. Confirm to remove the shop from discovery and stop new bookings. PaPrint retains the owner account, existing orders, and stored registration records.
 
 The admin dashboard uses normal account login and checks the current database role on every protected admin request. Customers, owners, guest sessions and PIN sessions cannot use admin routes. Private storage locations are never returned.
+
+Approved owners can add up to five JPG, PNG, or WebP photos under **Shop profile**, each up to 3 MB. The first photo appears on the customer card. All photos appear in Shop details. **Preview customer card** uses the same card layout as the customer app. Owner ID photos have separate private access for the shop owner and PaPrint reviewers.
 
 ## Booking and payment behavior
 
@@ -77,6 +79,10 @@ Legacy sessions require an approved shop. `POST /api/orders/:id/payment` confirm
 | `GET /api/admin/shops/:id`                       | Admin registration details and review history                |
 | `DELETE /api/admin/shops/:id`                    | Admin; remove a shop from listings and close new bookings    |
 | `GET /api/admin/shops/:id/documents/:documentId` | Admin-only private registration PDF                          |
+| `GET /api/admin/shops/:id/owner-id/:side/:photoId` | Admin-only ID image                                          |
+| `POST /api/workspace/owner-id/:side`             | Upload or replace the front or back ID photo on a draft or rejected registration |
+| `POST /api/workspace/photos`                     | Add a public gallery photo to the signed-in owner's approved shop |
+| `DELETE /api/workspace/photos/:photoId`          | Remove a gallery photo from the signed-in owner's approved shop |
 | `POST /api/admin/shops/:id/decision`             | Admin; decision approved/rejected, reason, submissionVersion |
 | `PATCH /api/workspace/operations`                | Approved owner; hours, contact, monoRate, colorRate, open    |
 | `DELETE /api/workspace/documents/:documentId`    | Own draft/rejected registration only                         |

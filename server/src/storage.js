@@ -1,18 +1,21 @@
 import mongoose from "mongoose";
 import { randomUUID } from "node:crypto";
 import { mkdir, writeFile, readFile, unlink } from "node:fs/promises";
+import { createReadStream } from "node:fs";
 import path from "node:path";
-import { finished } from "node:stream/promises";
+import { finished, pipeline } from "node:stream/promises";
 
 export function diskStorage(directory) {
   return {
-    async put(buffer) {
+    async put(buffer, contentType = "application/pdf") {
       await mkdir(directory, { recursive: true });
-      const location = path.join(directory, `${randomUUID()}.pdf`);
+      const extension = contentType === "image/jpeg" ? "jpg" : "pdf";
+      const location = path.join(directory, `${randomUUID()}.${extension}`);
       await writeFile(location, buffer);
       return location;
     },
     read: (location) => readFile(location),
+    openReadStream: (location) => createReadStream(location),
     remove: (location) => unlink(location),
   };
 }
@@ -24,9 +27,10 @@ export function gridFsStorage() {
       bucketName: "printFiles",
     });
   return {
-    async put(buffer) {
-      const stream = bucket().openUploadStream(`${randomUUID()}.pdf`, {
-        metadata: { contentType: "application/pdf" },
+    async put(buffer, contentType = "application/pdf") {
+      const extension = contentType === "image/jpeg" ? "jpg" : "pdf";
+      const stream = bucket().openUploadStream(`${randomUUID()}.${extension}`, {
+        metadata: { contentType },
       });
       stream.end(buffer);
       try {
@@ -47,6 +51,24 @@ export function gridFsStorage() {
         chunks.push(chunk);
       return Buffer.concat(chunks);
     },
+    openReadStream: (id) =>
+      bucket().openDownloadStream(new mongoose.Types.ObjectId(id)),
     remove: (id) => bucket().delete(new mongoose.Types.ObjectId(id)),
   };
+}
+
+export async function sendPrivatePdf(
+  res,
+  storage,
+  file,
+  disposition = "attachment",
+) {
+  res
+    .type("pdf")
+    .set("Cache-Control", "private, no-store")
+    .set(
+      "Content-Disposition",
+      `${disposition}; filename*=UTF-8''${encodeURIComponent(file.name)}`,
+    );
+  await pipeline(storage.openReadStream(file.path), res);
 }

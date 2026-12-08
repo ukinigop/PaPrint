@@ -21,7 +21,7 @@ export default async function handler(req, res) {
       enableLegacyShopAccess: process.env.ENABLE_LEGACY_SHOP_ACCESS === "true",
       shopPin: process.env.SHOP_PIN,
       fileStorage: gridFsStorage(),
-      maxUploadBytes: 3 * 1024 * 1024,
+      maxDirectUploadBytes: 3 * 1024 * 1024,
       trustProxy: true,
       corsOrigin: process.env.CORS_ORIGIN || false,
       cronSecret: process.env.CRON_SECRET,

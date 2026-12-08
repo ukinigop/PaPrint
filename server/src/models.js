@@ -98,6 +98,17 @@ export const Shop = model(
         },
       ],
       documents: [{ name: String, path: String, size: Number }],
+      ownerIdPhotos: {
+        type: [
+          {
+            side: { type: String, enum: ["front", "back"] },
+            path: String,
+            digest: String,
+          },
+        ],
+        select: false,
+      },
+      photos: [{ path: { type: String, select: false } }],
     },
     { optimisticConcurrency: true },
   ),

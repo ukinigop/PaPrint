@@ -16,7 +16,7 @@ Checkout supports cash on pickup only. Existing GCash records remain readable fo
 
 ## Owner forms and UI controls
 
-- Registration has separate details, documents, and review steps. Forward navigation saves details; review requires three registration PDFs. Submission checks that the reviewed version is still current.
+- Registration has separate business details, owner ID, and review steps. Forward navigation saves details, and review requires photos of the ID front and back. Submission checks that the reviewed version is still current.
 - Clean operating forms receive refreshed settings. Unsaved edits survive refreshes; conflicting remote edits block saving until the owner explicitly loads the latest settings. Saves use an atomic version check. Optional version fields preserve older API clients.
 - Account role selection appears during signup only. Web notification settings explain mobile alerts without an inactive enable button.
 - Collected orders hide pickup instructions and codes. Profile panels scroll into view when opened.
@@ -38,7 +38,7 @@ At 390px and 1280px, verify:
 5. Fail the second file in a multi-file upload; retry and confirm the first is not duplicated. Repeat while navigating away or ending the session.
 6. Delay requests, sign out, sign into another account, and ensure no prior filenames, orders, errors, or notices appear. Repeat after session expiry.
 7. Verify no-shop, closed-shop, and no-search-result states, offline messages, keyboard visibility, narrow owner/admin layouts, and unchanged controls at desktop width.
-8. Complete registration using both step tabs and Continue buttons. Confirm edits persist and review requires three PDFs. In two owner sessions, change operating settings while the other has unsaved edits; confirm explicit reload is required and older values cannot overwrite newer settings.
+8. Complete registration using both step tabs and Continue buttons. Confirm edits persist and review requires the ID front and back photos. In two owner sessions, change operating settings while the other has unsaved edits; confirm explicit reload is required and older values cannot overwrite newer settings.
 9. Verify role choices appear only on signup, web alerts show information only, collected orders hide pickup instructions, and expanded profile panels scroll into view.
 
 If browser access is blocked, leave these visual checks explicitly unverified. Never substitute production data or describe logic tests as manual UI verification.

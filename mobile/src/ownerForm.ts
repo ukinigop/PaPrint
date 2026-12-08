@@ -72,22 +72,27 @@ export function reconcileOwnerForm(
 }
 export const registrationSteps = [
   "01 Business details",
-  "02 Documents",
+  "02 Owner ID",
   "03 Review & submit",
 ] as const;
 export type RegistrationStep = (typeof registrationSteps)[number];
+export const ownerIdSides = ["front", "back"] as const;
+export const hasOwnerIdPhotos = (shop?: Shop | null) =>
+  ownerIdSides.every((side) =>
+    shop?.ownerIdPhotos?.some((photo) => photo.side === side),
+  );
 export async function prepareRegistrationStep(
   target: RegistrationStep,
   save: () => Promise<Shop>,
 ): Promise<RegistrationStep> {
   if (target === registrationSteps[0]) return target;
   const shop = await save();
-  if (target === registrationSteps[2] && shop.documents?.length !== 3)
+  if (target === registrationSteps[2] && !hasOwnerIdPhotos(shop))
     throw Object.assign(
       new Error(
-        "Upload your business permit, registration proof and owner identification as 3 PDFs before review.",
+        "Upload the front and back of the same valid owner ID before review.",
       ),
-      { code: "MISSING_REGISTRATION_DOCUMENTS" },
+      { code: "MISSING_OWNER_ID_PHOTOS" },
     );
   return target;
 }

@@ -56,12 +56,13 @@ import {
 import { AccountLoading, AccountScreen } from "./AccountScreen";
 import { useApp } from "./state";
 import * as api from "./api";
-import type { Order, Shop } from "./types";
+import type { Order } from "./types";
 import { Workspace } from "./Workspace";
 import { StaleSessionError, uploadBatch, placeBooking } from "./customerFlow";
 import { phoneDigits, validPhone } from "./accountValidation";
 import { useQuote } from "./useQuote";
 import { ShopGallery } from "./ShopGallery";
+import { ShopCard } from "./ShopCard";
 import { BookmarkButton } from "./BookmarkButton";
 import type { CustomerTab as Tab } from "./customerTabs";
 import {
@@ -69,7 +70,6 @@ import {
   distanceKm,
   shopMapUrl,
   savedShopLabel,
-  shopSummary,
   shopHours,
   type Coordinates,
 } from "./shopDiscovery";
@@ -225,95 +225,6 @@ function useAction() {
     }
   }
   return { busy, run };
-}
-function ShopCard({
-  shop,
-  distance,
-  from,
-}: {
-  shop: Shop;
-  distance?: number | null;
-  from?: string;
-}) {
-  const s = useStyles();
-  const { colors } = useAppearance();
-  const address = shop.locationAddress || shop.address;
-  const status = shop.open ? "Open now" : "Closed";
-  const hours = shopHours(shop.hours);
-  const ongoing = shop.queue?.ongoing ?? 0;
-  const distanceLabel =
-    distance === undefined
-      ? undefined
-      : distance === null
-        ? "Distance unavailable"
-        : `${distance.toFixed(1)} km away`;
-  return (
-    <View style={{ position: "relative" }}>
-      <MotionCardPressable
-        accessibilityRole="button"
-        accessibilityLabel={[
-          "View " + shop.name,
-          address,
-          status,
-          shopSummary(shop),
-          distanceLabel,
-        ]
-          .filter(Boolean)
-          .join(", ")}
-        onPress={() =>
-          router.push({ pathname: "/shop", params: { id: shop._id, from } })
-        }
-      >
-        <Card style={s.shopCard}>
-          <View style={s.shopCardHeader}>
-            <View style={s.shopIcon}>
-              <Feather
-                name="printer"
-                size={22}
-                color={colors.primary}
-                accessible={false}
-              />
-            </View>
-            <View style={{ flex: 1, gap: 3 }}>
-              <Text style={s.cardTitle}>{shop.name}</Text>
-              <View style={[s.row, { alignItems: "flex-start", gap: 5 }]}>
-                <Feather
-                  name="map-pin"
-                  size={13}
-                  color={colors.accent}
-                  accessible={false}
-                  style={{ marginTop: 3 }}
-                />
-                <Text style={[s.small, { flex: 1 }]}>{address}</Text>
-              </View>
-            </View>
-          </View>
-          <View style={[s.row, { flexWrap: "wrap", rowGap: 4 }]}>
-            <Pill tone={shop.open ? "positive" : "neutral"}>{status}</Pill>
-            <Text style={[s.small, { flexShrink: 1 }]}>{hours}</Text>
-            {distanceLabel && <Text style={s.small}>{distanceLabel}</Text>}
-          </View>
-          <View style={s.shopCardFooter}>
-            <Text style={[s.small, { flex: 1 }]}>
-              {savedShopLabel(shop.savedCount)} · {ongoing}{" "}
-              {ongoing === 1 ? "Ongoing Order" : "Ongoing Orders"}
-            </Text>
-            <View style={s.shopCardArrow}>
-              <Feather
-                name="arrow-right"
-                size={16}
-                color={colors.primary}
-                accessible={false}
-              />
-            </View>
-          </View>
-        </Card>
-      </MotionCardPressable>
-      <View style={s.shopCardBookmark}>
-        <BookmarkButton shopId={shop._id} name={shop.name} />
-      </View>
-    </View>
-  );
 }
 function OrderCard({
   order,
@@ -778,7 +689,7 @@ function ShopDetails({ id, from }: { id: string; from?: string }) {
     >
       <View style={{ position: "relative" }}>
         <Card>
-          <ShopGallery />
+          <ShopGallery key={shop._id} shop={shop} />
           <View style={[s.between, { flexWrap: "wrap" }]}>
             <Pill tone={shop.open ? "positive" : "neutral"}>
               {shop.open ? "Open now" : "Closed"}
@@ -902,6 +813,7 @@ function Upload() {
     DocumentPicker.DocumentPickerAsset[]
   >([]);
   const [uploadError, setUploadError] = useState("");
+  const [filePercent, setFilePercent] = useState(0);
   if (!app.draft.shop) return <Redirect href="/shops" />;
   const count = app.draft.files.length;
   async function upload(assets: DocumentPicker.DocumentPickerAsset[]) {
@@ -910,7 +822,10 @@ function Upload() {
     setUploadError("");
     const result = await uploadBatch(
       assets,
-      (asset) => api.uploadFiles([asset]),
+      (asset) => {
+        setFilePercent(0);
+        return api.uploadPrintPdf(asset, app.maxDirectUploadBytes, setFilePercent);
+      },
       (files) =>
         app.setDraft((d) =>
           d.requestKey === key ? { ...d, files: [...d.files, ...files] } : d,
@@ -921,12 +836,14 @@ function Upload() {
     setRemaining(result.remaining);
     setUploadError(result.error);
     setProgress(null);
+    setFilePercent(0);
   }
   async function pick() {
     const current = api.captureSession();
     const result = await DocumentPicker.getDocumentAsync({
       type: "application/pdf",
       multiple: true,
+      base64: false,
       copyToCacheDirectory: true,
     });
     if (!current()) throw new StaleSessionError();
@@ -1012,7 +929,16 @@ function Upload() {
           )}
         </Card>
       )}
-      {busy && progress && <UploadProgress {...progress} />}
+      {busy && progress && (
+        <>
+          <UploadProgress {...progress} />
+          {filePercent > 0 && (
+            <Text style={s.small}>
+              {filePercent < 100 ? `${filePercent}% of current PDF sent` : "Checking PDF…"}
+            </Text>
+          )}
+        </>
+      )}
       {uploadError && (
         <Card>
           <Text accessibilityRole="alert" style={{ color: colors.error }}>
@@ -1771,7 +1697,7 @@ function Profile() {
           <Text style={s.body}>
             Account details, preferences and orders are stored for this app.
             Your PDFs are private to your account and the assigned shop. Owner
-            registration documents are available to the shop owner and
+            owner ID photos and previously submitted registration documents are available to the shop owner and
             authorized reviewers.
           </Text>
           <Text style={s.small}>

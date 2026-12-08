@@ -20,6 +20,7 @@ import {
 import { SafeAreaView } from "react-native-safe-area-context";
 import { router, useLocalSearchParams } from "expo-router";
 import * as DocumentPicker from "expo-document-picker";
+import * as ImagePicker from "expo-image-picker";
 import { useApp } from "./state";
 import { Text } from "./ui";
 import { useStyles } from "./styles";
@@ -47,6 +48,8 @@ import { canEstimatePickup } from "./pickupEstimate";
 import { ShopLocationPicker } from "./ShopLocationPicker";
 import { OwnerLocation } from "./OwnerLocation";
 import { OwnerCommissions } from "./Commissions";
+import { OwnerIdPhoto } from "./OwnerIdPhoto";
+import { ShopPhotosPanel } from "./ShopPhotosPanel";
 import { CashPickupDetails, ShopCashResponse } from "./CashPickup";
 import { filePrintRange } from "./printing";
 import {
@@ -54,6 +57,8 @@ import {
   ownerDirty,
   reconcileOwnerForm,
   registrationSteps,
+  ownerIdSides,
+  hasOwnerIdPhotos,
   prepareRegistrationStep,
   type OwnerValues,
   type RegistrationStep,
@@ -235,7 +240,7 @@ export function Workspace({
       setStep(await prepareRegistrationStep(target, save));
     } catch (e) {
       setStep(
-        (e as { code?: string }).code === "MISSING_REGISTRATION_DOCUMENTS"
+        (e as { code?: string }).code === "MISSING_OWNER_ID_PHOTOS"
           ? registrationSteps[1]
           : registrationSteps[0],
       );
@@ -249,29 +254,25 @@ export function Workspace({
     setConfirm(false);
     setNotice("Latest settings loaded. Your unsaved edits were discarded.");
   }
-  async function documents() {
-    if (!shop)
-      throw new Error("Save your business details before uploading documents.");
-    const result = await DocumentPicker.getDocumentAsync({
-      type: "application/pdf",
-      multiple: true,
-      copyToCacheDirectory: true,
-    });
-    if (result.canceled) return;
-    if (result.assets.length + (shop.documents?.length || 0) > 3)
-      throw new Error(
-        "Upload 3 PDFs: business permit, registration proof and owner identification.",
-      );
-    for (const asset of result.assets) {
-      if ((asset.size || 0) > app.maxUploadBytes)
-        throw new Error(
-          "Each PDF must be " +
-            app.maxUploadBytes / 1024 / 1024 +
-            " MB or smaller.",
-        );
-      const next = await api.uploadFiles<Shop>([asset], "/workspace/documents");
-      app.setWorkspace(next);
-    }
+  async function uploadPhoto(route: string) {
+    const current = api.captureSession();
+    const result = Platform.OS === "web"
+      ? await DocumentPicker.getDocumentAsync({ type: ["image/jpeg", "image/png", "image/webp"] })
+      : await ImagePicker.launchImageLibraryAsync({
+          mediaTypes: ["images"],
+          quality: 0.85,
+          preferredAssetRepresentationMode: ImagePicker.UIImagePickerPreferredAssetRepresentationMode.Compatible,
+        });
+    if (result.canceled || !current()) return;
+    const selected = result.assets[0];
+    const asset = "name" in selected ? selected : {
+      uri: selected.uri,
+      name: selected.fileName || "photo.jpg",
+      size: selected.fileSize,
+    };
+    if ((asset.size || 0) > 3 * 1024 * 1024)
+      throw new Error("Choose a photo up to 3 MB.");
+    app.setWorkspace(await api.uploadFiles<Shop>([asset], route));
   }
   async function advance(o: Order, status: string) {
     const updated = await api.request<Order>(
@@ -550,12 +551,10 @@ export function Workspace({
                   <Pill>Under review</Pill>
                   <Text style={s.cardTitle}>Registration submitted</Text>
                   <Text style={s.body}>
-                    Your business details and 3 documents are saved. Your shop
-                    becomes visible after approval.
+                    Your shop becomes visible after PaPrint approves your registration.
                   </Text>
                   <Text style={s.small}>
-                    The PaPrint team will review your registration and
-                    documents. Refresh to see the latest decision.
+                    Refresh to see the latest review decision.
                   </Text>
                 </Card>
               ) : review ? (
@@ -597,15 +596,11 @@ export function Workspace({
                         money(shop?.colorRate ?? Number(color))
                       }
                     />
-                    <Text style={s.cardTitle}>Documents</Text>
-                    {shop?.documents?.map((d) => (
-                      <Text key={d._id} style={s.body}>
-                        ✓ {d.name}
-                      </Text>
+                    <Text style={s.cardTitle}>Owner ID</Text>
+                    {ownerIdSides.map((side) => (
+                      <Pair key={side} label={side === "front" ? "Front of ID" : "Back of ID"} value={shop?.ownerIdPhotos?.some((photo) => photo.side === side) ? "Uploaded" : "Missing"} />
                     ))}
-                    {!shop?.documents?.length && (
-                      <Text style={s.muted}>No documents uploaded.</Text>
-                    )}
+                    <LinkText onPress={() => { setConfirm(false); setStep(registrationSteps[1]); }}>Edit ID photos →</LinkText>
                     <LinkText onPress={() => setStep(registrationSteps[0])}>
                       Edit registration details →
                     </LinkText>
@@ -635,7 +630,7 @@ export function Workspace({
                         {confirm ? "☑" : "☐"}
                       </Text>
                       <Text style={[s.small, { flex: 1 }]}>
-                        I confirm these details and documents are accurate.
+                        I confirm these details are accurate and both photos show my valid ID.
                       </Text>
                     </Pressable>
                     <Button
@@ -646,7 +641,7 @@ export function Workspace({
                         !confirm ||
                         !shop ||
                         !shop.coordinates ||
-                        shop.documents?.length !== 3 ||
+                        !hasOwnerIdPhotos(shop) ||
                         form.conflict
                       }
                       onPress={() =>
@@ -770,43 +765,20 @@ export function Workspace({
                     )}
                     {step === registrationSteps[1] && (
                       <Card style={fieldColumn}>
-                        <Text style={s.cardTitle}>Registration documents</Text>
+                        <Text style={s.cardTitle}>Shop owner’s valid ID</Text>
                         <Text style={s.small}>
-                          Business permit · Registration proof · Owner
-                          identification. 3 PDFs,{" "}
-                          {app.maxUploadBytes / 1024 / 1024} MB each.
+                          Add a clear photo of each side of the same ID. Use JPG, PNG, or WebP, up to 3 MB each.
                         </Text>
-                        {shop?.documents?.map((d) => (
-                          <View key={d._id} style={{ gap: 8 }}>
-                            <Text style={s.small}>✓ {d.name}</Text>
-                            <Button
-                              title={"Remove " + d.name}
-                              secondary
-                              disabled={busy}
-                              loading={pending === "remove-" + d._id}
-                              onPress={() =>
-                                void run("remove-" + d._id, async () => {
-                                  const next = await api.request<Shop>(
-                                    "/workspace/documents/" + d._id,
-                                    { method: "DELETE" },
-                                  );
-                                  app.setWorkspace(next);
-                                })
-                              }
-                            />
-                          </View>
-                        ))}
-                        <Button
-                          title="Upload documents"
-                          secondary
-                          loading={pending === "upload-documents"}
-                          disabled={
-                            busy || !shop || (shop.documents?.length || 0) >= 3
-                          }
-                          onPress={() =>
-                            void run("upload-documents", documents)
-                          }
-                        />
+                        {ownerIdSides.map((side) => {
+                          const photo = shop?.ownerIdPhotos?.find((image) => image.side === side);
+                          return (
+                            <View key={side} style={{ gap: 8 }}>
+                              <Text style={s.fieldLabel}>{side === "front" ? "Front of ID" : "Back of ID"}</Text>
+                              {photo && <OwnerIdPhoto key={photo._id} base="/workspace/owner-id" photo={photo} />}
+                              <Button title={photo ? `Replace ${side} photo` : `Upload ${side} photo`} secondary loading={pending === `id-${side}`} disabled={busy || !shop} onPress={() => void run(`id-${side}`, () => uploadPhoto(`/workspace/owner-id/${side}`))} />
+                            </View>
+                          );
+                        })}
                       </Card>
                     )}
                   </View>
@@ -821,7 +793,7 @@ export function Workspace({
                   <Button
                     title={
                       step === registrationSteps[0]
-                        ? "Save & continue to documents"
+                        ? "Save & continue to owner ID"
                         : "Continue to review"
                     }
                     loading={pending === "continue-registration"}
@@ -829,7 +801,7 @@ export function Workspace({
                       busy ||
                       form.conflict ||
                       (step === registrationSteps[1] &&
-                        shop?.documents?.length !== 3)
+                        !hasOwnerIdPhotos(shop))
                     }
                     onPress={() =>
                       void run("continue-registration", () =>
@@ -1360,6 +1332,11 @@ export function Workspace({
             </>
           ) : view === "Shop profile" && shop ? (
             <>
+              <ShopPhotosPanel shop={{ ...app.shops.find((item) => item._id === shop._id), ...shop }} pending={pending}
+                onAdd={() => void run("shop-photo", () => uploadPhoto("/workspace/photos"))}
+                onRemove={(id) => void run(id, async () => {
+                  app.setWorkspace(await api.request<Shop>(`/workspace/photos/${id}`, { method: "DELETE" }));
+                })} />
               <Card>
                 <Text style={s.cardTitle}>Operating settings</Text>
                 <View style={s.between}>

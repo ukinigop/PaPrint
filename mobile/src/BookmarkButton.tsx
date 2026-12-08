@@ -8,15 +8,17 @@ import { useAppearance } from "./Appearance";
 export function BookmarkButton({
   shopId,
   name,
+  preview = false,
 }: {
   shopId: string;
   name: string;
+  preview?: boolean;
 }) {
   const { colors, scheme } = useAppearance();
   const app = useApp();
   const [busy, setBusy] = useState(false);
   const lock = useRef(false);
-  const bookmarked = app.user?.savedShops.includes(shopId) || false;
+  const bookmarked = !preview && (app.user?.savedShops.includes(shopId) || false);
   async function toggle() {
     if (lock.current) return;
     lock.current = true;
@@ -38,12 +40,14 @@ export function BookmarkButton({
   }
   return (
     <Pressable
+      accessible={!preview}
+      importantForAccessibility={preview ? "no-hide-descendants" : "auto"}
       accessibilityRole="button"
       accessibilityLabel={
         bookmarked ? `Remove ${name} from bookmarks` : `Bookmark ${name}`
       }
       accessibilityState={{ selected: bookmarked, disabled: busy, busy }}
-      disabled={busy}
+      disabled={preview || busy}
       onPress={() => void toggle()}
       style={({ pressed }) => ({
         width: 44,
