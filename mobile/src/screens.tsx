@@ -33,6 +33,7 @@ import { useStyles } from "./styles";
 import { useAppearance } from "./Appearance";
 import { AppearanceSettings } from "./AppearanceSettings";
 import { CustomerCashPickup } from "./CashPickup";
+import { CustomerGcashPayment } from "./GcashPayment";
 import {
   Art,
   Card,
@@ -270,7 +271,7 @@ function OrderCard({
                     : "primary"
             }
           >
-            {cashUnderReview(order) ? paymentLabel(order) : stage(order.status)}
+            {cashUnderReview(order) || order.status === "Awaiting payment" ? paymentLabel(order) : stage(order.status)}
           </Pill>
         </View>
         <View style={{ gap: 3 }}>
@@ -289,7 +290,7 @@ function OrderCard({
           </Text>
         </View>
         <Text style={s.small}>
-          {cashUnderReview(order) ? money(order.amount) : isCancelledOrRejected(order)
+          {cashUnderReview(order) || order.status === "Awaiting payment" ? money(order.amount) : isCancelledOrRejected(order)
             ? "No payment due"
             : order.paymentStatus === "paid"
               ? money(order.amount) + " · Paid"
@@ -1225,21 +1226,30 @@ function Review({ amount }: { amount: string }) {
   const [reviewedAmount, setReviewedAmount] = useState(Number(amount) || 0);
   const [priceNotice, setPriceNotice] = useState("");
   const [submitted, setSubmitted] = useState("");
+  if (submitted)
+    return <Redirect href={{ pathname: "/order", params: { id: submitted } }} />;
   if (!app.draft.shop || !app.draft.files.length)
-    return submitted ? (
-      <Redirect href={{ pathname: "/order", params: { id: submitted } }} />
-    ) : (
-      <Redirect href="/shops" />
-    );
+    return <Redirect href="/shops" />;
   const { draft } = app;
   if (!amount.trim() || !Number.isFinite(Number(amount)) || Number(amount) < 0)
     return <Redirect href="/options" />;
-  const shop = app.draft.shop;
+  const shop = app.shops.find((item) => item._id === draft.shop?._id) ?? app.draft.shop;
+  const gcash = Boolean(shop.acceptsGcash);
   async function submit() {
     const current = api.captureSession();
-    const result = await placeBooking(draft, reviewedAmount, (body) =>
-      api.request<Order>("/orders", { method: "POST", body }),
-    );
+    let result: Awaited<ReturnType<typeof placeBooking>>;
+    try {
+      result = await placeBooking(draft, reviewedAmount, (body) =>
+        api.request<Order>("/orders", { method: "POST", body }), gcash ? "gcash" : "pickup",
+      );
+    } catch (error) {
+      if ((error as { code?: string }).code === "PAYMENT_METHOD_CHANGED") {
+        await app.refresh(true, true);
+        setPriceNotice("The shop changed its payment method. Check the payment details before continuing.");
+        return;
+      }
+      throw error;
+    }
     if (!current()) return;
     if (!result.order) {
       setReviewedAmount(result.amount);
@@ -1252,7 +1262,6 @@ function Review({ amount }: { amount: string }) {
     setSubmitted(order._id);
     app.completeBooking(order, draft.requestKey);
     void app.refresh();
-    router.replace({ pathname: "/order", params: { id: order._id } });
   }
   return (
     <Frame
@@ -1269,12 +1278,12 @@ function Review({ amount }: { amount: string }) {
           )}
           <View style={[s.between, { flexWrap: "wrap" }]}>
             <View style={{ flexGrow: 1, gap: 2 }}>
-              <Text style={s.small}>Cash due at pickup</Text>
+              <Text style={s.small}>{gcash ? "GCash before printing" : "Cash due at pickup"}</Text>
               <Text style={s.cardTitle}>{money(reviewedAmount)}</Text>
             </View>
             <View style={{ flexGrow: 1 }}>
               <Button
-                title={priceNotice ? "Confirm new total" : "Place order"}
+                title={gcash ? "Continue to GCash payment" : "Place order"}
                 loading={busy}
                 onPress={() => void run(submit)}
               />
@@ -1415,13 +1424,24 @@ function OrderDetails({ id, from }: { id: string; from?: string }) {
     );
   return (
     <Frame
-      title={cashUnderReview(order) ? paymentLabel(order) : stage(order.status)}
+      title={cashUnderReview(order) || order.status === "Awaiting payment" ? paymentLabel(order) : stage(order.status)}
       subtitle={orderCode(order._id) + " · " + order.shop.name}
       tab="Orders"
       back={back}
       backLabel={backLabel}
     >
       {isCancelledOrRejected(order) && <OrderOutcome order={order} />}
+      {order.status === "Awaiting payment" && order.paymentMethod === "gcash" && (
+        <CustomerGcashPayment key={order._id} order={order} busy={busy}
+          submit={(reference) => void run(async () => {
+            const updated = await api.request<Order>(`/orders/${order._id}/gcash-reference`, {
+              method: "POST",
+              body: JSON.stringify({ reference }),
+            });
+            app.setOrders((previous) => previous.map((item) => item._id === updated._id ? updated : item));
+            await app.refresh(true, true);
+          })} />
+      )}
       {order.status === "Queued" && !cashUnderReview(order) && (
         <Text style={s.muted}>
           The shop is reviewing your files and print settings.
@@ -1512,19 +1532,20 @@ function OrderDetails({ id, from }: { id: string; from?: string }) {
               ? "Original quoted total"
               : order.paymentStatus === "paid"
                 ? "Amount paid"
-                : cashUnderReview(order) ? "Reported cash amount" : "Due on pickup"
+                : order.paymentMethod === "gcash" ? "GCash total" : cashUnderReview(order) ? "Reported cash amount" : "Due on pickup"
           }
           value={money(order.amount)}
         />
       </Card>
-      <CustomerCashPickup key={order._id} order={order} busy={busy} onConfirm={() => run(async () => {
+      {order.paymentMethod !== "gcash" && <CustomerCashPickup key={order._id} order={order} busy={busy} onConfirm={() => run(async () => {
         const updated = await api.request<Order>(`/orders/${order._id}/cash-pickup`, { method: "POST" });
         app.setOrders((previous) => previous.map((item) => item._id === updated._id && !item.cashConfirmation ? updated : item));
         await app.refresh(true, true);
-      })} />
+      })} />}
       {canEndOrder(order) &&
         (cancelling?.id === order._id ? (
           <EndOrderPanel
+            gcash={order.paymentMethod === "gcash"}
             reason={cancelling.reason}
             onReason={(reason) => setCancelling({ id: order._id, reason })}
             busy={busy}
@@ -1545,7 +1566,7 @@ function OrderDetails({ id, from }: { id: string; from?: string }) {
                     setCancelling(null);
                     await app.refresh(true).catch(() => {});
                     throw new Error(
-                      "The order stage changed. Cancellation is only available before printing. Review the latest status.",
+                      "This order can no longer be cancelled. Review the latest payment and order status.",
                     );
                   }
                   throw error;

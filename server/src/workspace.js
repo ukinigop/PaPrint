@@ -4,7 +4,9 @@ import {
   advanceOrder,
   endOrder,
   publicShop,
+  requireShopFileAccess,
 } from "./fulfillment.js";
+import { gcashRecipientSchema, reviewGcashPayment } from "./gcash-payments.js";
 import { safeRegistration } from "./admin.js";
 import { randomUUID } from "node:crypto";
 import { coordinatesSchema, locationSchema } from "./shop-location.js";
@@ -25,11 +27,12 @@ const schema = z
     hours: z.string().trim().min(3).max(80),
     monoRate: z.number().positive().max(1000),
     colorRate: z.number().positive().max(1000),
+    gcashRecipient: gcashRecipientSchema.optional(),
   })
   .strict();
 export function installWorkspace(
   app,
-  { auth, fileStorage, notifyPickup },
+  { auth, fileStorage, notifyPickup, allowLegacyCashBookings },
 ) {
   const owner = async (req, res, next) => {
     if (
@@ -37,7 +40,7 @@ export function installWorkspace(
       (await User.findById(req.user.id))?.accountType !== "owner"
     )
       throw fail(403, "A shop owner account is required.");
-    req.shop = await Shop.findOne({ owner: req.user.id }).select("+ownerIdPhotos +photos.path");
+    req.shop = await Shop.findOne({ owner: req.user.id }).select("+ownerIdPhotos +photos.path +gcashRecipient +gcashQr");
     next();
   };
   const registered = (req, res, next) => {
@@ -79,6 +82,8 @@ export function installWorkspace(
     const parsed = schema.safeParse(req.body);
     if (!parsed.success)
       throw fail(400, "Fill in the business details and valid printing rates.");
+    if (!allowLegacyCashBookings && !parsed.data.gcashRecipient)
+      throw fail(400, "Enter your shop’s GCash recipient name and mobile number.");
     if (
       req.shop &&
       !["draft", "rejected"].includes(req.shop.registrationStatus)
@@ -88,11 +93,13 @@ export function installWorkspace(
         "Submitted registrations cannot be edited while under review.",
       );
     if (req.shop) {
-      Object.assign(req.shop, parsed.data);
+      Object.assign(req.shop, parsed.data, { acceptsGcash: Boolean(parsed.data.gcashRecipient) });
+      if (!parsed.data.gcashRecipient) req.shop.gcashRecipient = undefined;
       await req.shop.save();
     } else
       req.shop = await Shop.create({
         ...parsed.data,
+        acceptsGcash: Boolean(parsed.data.gcashRecipient),
         owner: req.user.id,
         registrationStatus: "draft",
         open: false,
@@ -124,6 +131,8 @@ export function installWorkspace(
           400,
           "Enter valid operating hours, contact, rates and map coordinates.",
         );
+      if (parsed.data.open && !allowLegacyCashBookings && (!req.shop.acceptsGcash || !req.shop.gcashQr?.path))
+        throw fail(409, "Enable GCash in your shop profile before opening for bookings.");
       const { expectedVersion, ...settings } = parsed.data;
       const updated = await Shop.findOneAndUpdate(
         {
@@ -131,6 +140,7 @@ export function installWorkspace(
           owner: req.user.id,
           deletedAt: null,
           registrationStatus: "approved",
+          ...(settings.open && !allowLegacyCashBookings ? { acceptsGcash: true, "gcashQr.path": { $exists: true } } : {}),
           ...(expectedVersion === undefined
             ? {}
             : expectedVersion === 0
@@ -139,7 +149,7 @@ export function installWorkspace(
         },
         { $set: settings, $inc: { __v: 1 } },
         { new: true, runValidators: true },
-      );
+      ).select("+gcashRecipient +gcashQr");
       if (!updated)
         throw fail(
           409,
@@ -148,6 +158,37 @@ export function installWorkspace(
       res.json(safe(updated));
     },
   );
+  app.patch("/api/workspace/gcash", auth, owner, registered, approved, editable, async (req, res) => {
+    const parsed = z.object({
+      recipient: gcashRecipientSchema.nullable(),
+      expectedVersion: z.number().int().nonnegative(),
+    }).strict().safeParse(req.body);
+    if (!parsed.success)
+      throw fail(400, "Enter the GCash recipient name and an 11-digit mobile number starting with 09.");
+    const { recipient, expectedVersion } = parsed.data;
+    if (recipient && !req.shop.gcashQr?.path)
+      throw fail(409, "Upload your GCash business QR before enabling payments.");
+    if (recipient && req.shop.acceptsGcash && (recipient.name !== req.shop.gcashRecipient?.name || recipient.mobile !== req.shop.gcashRecipient?.mobile))
+      throw fail(409, "Turn off GCash before changing the payment account and QR.");
+    const updated = await Shop.findOneAndUpdate(
+      {
+        _id: req.shop.id,
+        registrationStatus: "approved",
+        deletedAt: null,
+        ...(recipient ? { "gcashQr.path": { $exists: true } } : {}),
+        ...(expectedVersion === 0
+          ? { $or: [{ __v: 0 }, { __v: { $exists: false } }] }
+          : { __v: expectedVersion }),
+      },
+      {
+        $set: { acceptsGcash: Boolean(recipient), ...(recipient ? { gcashRecipient: recipient } : { open: false }) },
+        $inc: { __v: 1 },
+      },
+      { new: true, runValidators: true },
+    ).select("+ownerIdPhotos +gcashRecipient +gcashQr");
+    if (!updated) throw fail(409, "Shop settings changed. Refresh before saving your GCash details.");
+    res.json(safe(updated));
+  });
   app.post(
     "/api/workspace/location-request",
     auth,
@@ -180,7 +221,7 @@ export function installWorkspace(
         },
         { $set: { locationRequest }, $inc: { __v: 1 } },
         { new: true },
-      );
+      ).select("+gcashRecipient +gcashQr");
       if (!updated)
         throw fail(
           409,
@@ -230,6 +271,8 @@ export function installWorkspace(
           400,
           "Add the front and back photos of the same valid owner ID, then confirm the details.",
         );
+      if (!allowLegacyCashBookings && (!gcashRecipientSchema.safeParse(req.shop.gcashRecipient?.toObject()).success || !req.shop.gcashQr?.path))
+        throw fail(400, "Add your GCash business name, mobile number and QR image before submitting registration.");
       if (
         !coordinatesSchema.safeParse(
           req.shop.coordinates?.toObject?.() || req.shop.coordinates,
@@ -257,7 +300,7 @@ export function installWorkspace(
   app.get("/api/workspace/orders", auth, owner, registered, async (req, res) => {
     const scope = { shop: req.shop.id };
     await finalizeDueCash(scope);
-    res.json(await Order.find(scope).sort({ createdAt: -1 }).populate(publicShop));
+    res.set("Cache-Control", "private, no-store").json(await Order.find(scope).sort({ createdAt: -1 }).populate(publicShop));
   });
   app.patch(
     "/api/workspace/orders/:id/pickup-estimate",
@@ -353,6 +396,9 @@ export function installWorkspace(
   app.post("/api/workspace/orders/:id/dispute-cash", auth, owner, registered, approved, async (req, res) => {
     res.json(await disputeCashPickup(req.shop.id, req.user.id, req.params.id, req.body));
   });
+  app.post("/api/workspace/orders/:id/gcash-review", auth, owner, registered, approved, async (req, res) => {
+    res.json(await reviewGcashPayment({ id: req.params.id, shop: req.shop.id, actor: req.user.id, body: req.body }));
+  });
   app.post(
     "/api/workspace/orders/:id/reject",
     auth,
@@ -394,6 +440,7 @@ export function installWorkspace(
         !order.files.some((f) => String(f.upload) === req.params.fileId)
       )
         throw fail(404, "File not found.");
+      requireShopFileAccess(order);
       const file = await Upload.findById(req.params.fileId);
       if (!file) throw fail(404, "File not found.");
       await sendPrivatePdf(res, fileStorage, file);

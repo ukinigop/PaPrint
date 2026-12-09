@@ -12,6 +12,8 @@ export type OwnerValues = {
   open: boolean;
   latitude: string;
   longitude: string;
+  gcashName: string;
+  gcashMobile: string;
 };
 export type OwnerForm = {
   shopId: string;
@@ -30,9 +32,11 @@ export function ownerSnapshot(shop: Shop | null, user: Account): OwnerForm {
     hours: shop?.hours || "8:00 AM – 6:00 PM",
     mono: String(shop?.monoRate ?? 2),
     color: String(shop?.colorRate ?? 8),
-    open: shop?.open || false,
+    open: Boolean(shop?.open && shop.acceptsGcash),
     latitude: String(shop?.coordinates?.latitude ?? ""),
     longitude: String(shop?.coordinates?.longitude ?? ""),
+    gcashName: shop?.gcashRecipient?.name ?? "",
+    gcashMobile: shop?.gcashRecipient?.mobile ?? "",
   };
   return {
     shopId: shop?._id || "",
@@ -72,7 +76,7 @@ export function reconcileOwnerForm(
 }
 export const registrationSteps = [
   "01 Business details",
-  "02 Owner ID",
+  "02 ID & GCash QR",
   "03 Review & submit",
 ] as const;
 export type RegistrationStep = (typeof registrationSteps)[number];
@@ -94,5 +98,7 @@ export async function prepareRegistrationStep(
       ),
       { code: "MISSING_OWNER_ID_PHOTOS" },
     );
+  if (target === registrationSteps[2] && !shop.gcashQr)
+    throw Object.assign(new Error("Upload your GCash business QR before review."), { code: "MISSING_GCASH_QR" });
   return target;
 }

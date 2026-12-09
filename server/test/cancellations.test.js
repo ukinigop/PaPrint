@@ -27,6 +27,7 @@ const pushes = [];
 const auth = (token) => ({ Authorization: `Bearer ${token}` });
 const makeApp = (legacy = true) =>
   createApp({
+    allowLegacyCashBookings: true,
     secret,
     shopPin: "2468",
     enableLegacyShopAccess: legacy,

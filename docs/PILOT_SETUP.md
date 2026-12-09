@@ -20,7 +20,7 @@ Promotion revokes that account's existing sessions. Sign in again to open **Part
 
 ## Review a partner
 
-An owner saves business details, uploads separate front and back photos of the same valid owner ID, and submits the registration. The admin dashboard shows both photos privately for review. Previously submitted applications can still be reviewed using their saved documents.
+An owner enters the GCash business name and mobile number, uploads the shop's GCash merchant QR and both sides of one valid owner ID, and submits the registration. The admin dashboard shows the payment details and ID photos privately for review.
 
 - **Approve partner** records the decision and keeps the shop closed. The owner must open it under **Shop profile → Operating settings**.
 - **Reject for correction** requires a reason. The owner sees it in registration, can correct details and replace either ID photo, and can resubmit. The reason stays visible until resubmission; review history is retained.
@@ -39,18 +39,20 @@ PDFs are saved and shown in the customer's selected order. Page ranges count con
 
 The app sends its reviewed total as `expectedAmount`. If the server calculates a different price, it returns HTTP 409 with `code: PRICE_CHANGED`, `amount`, and `pages`. The app shows the new total and requires another confirmation. Retried successful bookings keep the original order and total. Historical orders are not repriced or reordered. Older API clients can omit `expectedAmount` and retain their existing behavior.
 
-Payment remains cash on pickup. Both owner and optional PIN workflows require Ready for pickup → payment confirmation → Collected. GCash is not offered in checkout; customers pay in cash at the shop when collecting their prints.
+### GCash pilot checklist
+
+1. Applicants enter the shop's GCash business name and mobile number in **Business details** and upload its QR under **ID & GCash QR**. Approved shops manage GCash under **Shop profile → GCash payments**. Turning off GCash pauses new bookings and lets the owner update the account and QR. Each existing order keeps its original payment details.
+2. The customer pays the exact total using the shop's QR or mobile number and submits the 13-digit reference from their GCash history.
+3. In **Shop workspace → Orders → Payments**, match the reference and amount against the shop's successful GCash transactions. Confirm the payment to record the sale and release the PDF to the print queue. Review each reference once per shop.
+4. When a payment cannot be matched, report the issue. In **Administration → GCash payments**, an admin can review submitted references, confirm a match, or dismiss the report so the customer can correct the reference. Unresolved payments keep the PDF locked.
+
+Legacy cash orders follow Ready for pickup → payment confirmation → Collected. GCash payments go directly to the shop. Verify transfers manually and reconcile the agreed commission against the PaPrint statement.
 
 Unpaid Preparing orders can now be cancelled by their customer or rejected by their approved shop with a reason. These terminal outcomes show no payment due and remain in History. See [order outcomes](ORDER_OUTCOMES.md) for confirmation screens, endpoint details and race handling.
 
 ## Track partner commissions
 
-1. Agree on the commission rate, remittance schedule, and refund and dispute process with the shop. Open **Administration → Commissions → View statement** for the approved partner and save its rate. The rate starts unset and applies to bookings created after it is saved.
-2. Book a paid pickup through that shop. Finalizing the cash payment places the sale and its commission in the payment month in Philippine time. The commission uses the price and rate saved at booking, rounded to the nearest centavo per order. The summary includes only pickup payments with a recorded payment date.
-3. Select a statement month and enter the agreed due date. Owners can see the same statement under **Shop workspace → Commissions**. Walk-in sales and unpaid orders are outside the commission total. On the current statement, admins can review orders still unpaid three days after they were marked ready.
-4. After receiving a remittance, record the amount and transfer or receipt reference. For a refund or a mistaken entry, use a credit or debit and record the reason and reference. Entries post in the month they are recorded. Any remaining balance carries forward, and an extra payment creates a credit balance.
-
-Reconcile actual transfers before recording a remittance. The monthly statement shows the balance and due date for its selected period. Use the current month to see what remains outstanding today.
+**Administration → Commissions** shows each shop's confirmed PaPrint revenue for the selected month and its final revenue after PaPrint's fixed 5% share. Owners see the same two totals for their own shop. Payments count in the month they are confirmed in Philippine time. PaPrint rounds its share to the nearest centavo per order. Shops and PaPrint settle the share separately.
 
 ### Customer-reported cash pickups
 

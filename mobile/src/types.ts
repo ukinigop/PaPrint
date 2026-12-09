@@ -9,6 +9,7 @@ export type Account = {
   reducedMotion: boolean;
 };
 export type OwnerIdSide = "front" | "back";
+export type GcashRecipient = { name: string; mobile: string };
 
 export type Shop = {
   _id: string;
@@ -42,6 +43,9 @@ export type Shop = {
   monoRate: number;
   colorRate: number;
   contact?: string;
+  acceptsGcash?: boolean;
+  gcashRecipient?: GcashRecipient;
+  gcashQr?: { _id: string };
   hours?: string;
   registrationStatus?: "draft" | "submitted" | "approved" | "rejected";
   submissionVersion?: number;
@@ -80,6 +84,13 @@ export type CashConfirmation = {
   dispute?: { reason: string; at: string };
   resolution?: { source: "shop" | "automatic" | "admin"; at: string; reason?: string };
 };
+export type GcashPayment = {
+  reference: string;
+  state: "pending" | "disputed" | "confirmed" | "dismissed";
+  submittedAt: string;
+  dispute?: { reason: string; at: string };
+  resolution?: { source: "shop" | "admin"; at: string; reason?: string };
+};
 
 export type Order = {
   _id: string;
@@ -91,8 +102,12 @@ export type Order = {
   paymentMethod?: "pickup" | "gcash";
   paymentStatus?: "paid" | "unpaid";
   cashConfirmation?: CashConfirmation;
+  gcashRecipient?: GcashRecipient;
+  gcashQr?: { _id: string };
+  gcashPayment?: GcashPayment;
   pages: number;
   status:
+    | "Awaiting payment"
     | "Queued"
     | "Printing"
     | "Ready for pickup"

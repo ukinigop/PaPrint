@@ -25,6 +25,7 @@ const shop = {
   monoRate: 2,
   colorRate: 8,
   open: false,
+  acceptsGcash: true,
 };
 
 test("clean forms receive newer operating settings; older polls cannot roll them back", () => {
@@ -76,7 +77,11 @@ test("registration forward steps save edits and review requires both ID sides", 
   let saves = 0;
   const save = async () => {
     saves++;
-    return { ...shop, ownerIdPhotos: [{ side: "front" }, { side: "back" }] };
+    return {
+      ...shop,
+      gcashQr: { _id: "qr" },
+      ownerIdPhotos: [{ side: "front" }, { side: "back" }],
+    };
   };
   assert.equal(
     await prepareRegistrationStep(registrationSteps[1], save),
@@ -89,6 +94,13 @@ test("registration forward steps save edits and review requires both ID sides", 
   assert.equal(saves, 2);
   await prepareRegistrationStep(registrationSteps[0], save);
   assert.equal(saves, 2);
+  await assert.rejects(
+    prepareRegistrationStep(registrationSteps[2], async () => ({
+      ...shop,
+      ownerIdPhotos: [{ side: "front" }, { side: "back" }],
+    })),
+    { code: "MISSING_GCASH_QR" },
+  );
   await assert.rejects(
     prepareRegistrationStep(registrationSteps[2], async () => ({
       ...shop,

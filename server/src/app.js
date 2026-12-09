@@ -14,11 +14,14 @@ import {
   advanceOrder,
   endOrder,
   publicShop,
+  requireShopFileAccess,
 } from "./fulfillment.js";
+import { submitGcashReference } from "./gcash-payments.js";
+import { gcashCommissionRateBps } from "./commissions.js";
 import { bookingSchema, price } from "./domain.js";
 import { installMaps } from "./maps.js";
 import { installPdfPreview } from "./pdf-preview.js";
-import { installPublicShopPhotos } from "./shop-photos.js";
+import { installPublicShopPhotos, sendGcashQr } from "./shop-photos.js";
 import { installChunkedPdfUploads, maxPdfBytes, pdfPageCount, uploadSummary } from "./pdf-uploads.js";
 import { confirmShopCash, disputeCashPickup, finalizeDueCash, installCashSweep, reportCashPickup } from "./cash-confirmations.js";
 
@@ -27,6 +30,7 @@ export function createApp({
   secret,
   shopPin,
   enableLegacyShopAccess = false,
+  allowLegacyCashBookings = false,
   uploadDir,
   fileStorage = diskStorage(uploadDir),
   maxUploadBytes = maxPdfBytes,
@@ -102,11 +106,12 @@ export function createApp({
       throw fail(403, "Shop approval required.");
     next();
   };
-  installAdmin(app, { auth, fileStorage });
+  installAdmin(app, { auth, fileStorage, allowLegacyCashBookings });
   installAccounts(app, { secret, auth, customer });
   installWorkspace(app, {
     auth,
     fileStorage,
+    allowLegacyCashBookings,
     notifyPickup: (order) => sendPickup(order, pushSender),
   });
   installPublicShopPhotos(app, fileStorage);
@@ -211,6 +216,7 @@ export function createApp({
     res.json(
       shops.map((shop) => ({
         ...shop,
+        open: Boolean(shop.open && (allowLegacyCashBookings || shop.acceptsGcash)),
         savedCount: byShop.get(String(shop._id)) || 0,
         queue: queueByShop.get(String(shop._id)) || {
           preparing: 0,
@@ -272,18 +278,15 @@ export function createApp({
     if (!parsed.success)
       throw fail(400, "Check your shop, files, and printing settings.");
     const data = parsed.data;
-    const shop = await Shop.findById(data.shopId).select("+commissionRateBps");
+    const shop = await Shop.findById(data.shopId).select("+commissionRateBps +gcashRecipient +gcashQr");
     if (!shop || shop.deletedAt)
       throw fail(404, "This shop is no longer available.");
     if (shop.registrationStatus !== "approved")
       throw fail(409, "This shop is not accepting orders yet.");
-    if (data.paymentMethod === "gcash")
-      throw fail(
-        409,
-        "GCash payments are not connected yet. Choose pay on pickup.",
-      );
     if (!shop.open)
       throw fail(409, "This shop is closed. Please choose an open shop.");
+    if (!allowLegacyCashBookings && (!shop.acceptsGcash || !shop.gcashQr?.path))
+      throw fail(409, "This shop is setting up GCash. Choose a shop that is open for bookings.");
     const foundFiles = await Upload.find({
       _id: { $in: data.fileIds },
       owner: req.user.id,
@@ -308,6 +311,14 @@ export function createApp({
     }).populate(publicShop);
     if (existing) return res.json(existing);
     const { data, shop, files, pages, amount } = await prepare(req);
+    const gcash = shop.acceptsGcash;
+    if (data.paymentMethod !== (gcash ? "gcash" : "pickup"))
+      return res.status(409).json({
+        code: "PAYMENT_METHOD_CHANGED",
+        message: "The shop changed its payment method. Review your order again.",
+      });
+    if (gcash && (!shop.gcashRecipient?.mobile || !shop.gcashQr?.path || Math.round(amount * 100) < 1))
+      throw fail(409, "This order needs a positive total and valid shop GCash details.");
     if (data.expectedAmount !== undefined && data.expectedAmount !== amount)
       return res.status(409).json({
         message:
@@ -318,6 +329,7 @@ export function createApp({
       });
     if (!(await Shop.exists({ _id: shop.id, deletedAt: null })))
       throw fail(404, "This shop is no longer available.");
+    const rate = gcash ? gcashCommissionRateBps : shop.commissionRateBps;
     try {
       const order = await Order.create({
         customer: req.user.id,
@@ -333,15 +345,16 @@ export function createApp({
         requestKey: data.requestKey,
         pages,
         amount,
-        ...(shop.commissionRateBps == null
+        ...(rate == null
           ? {}
           : {
-              commissionRateBps: shop.commissionRateBps,
+              commissionRateBps: rate,
               commissionCentavos: Math.round(
-                (Math.round(amount * 100) * shop.commissionRateBps) / 10_000,
+                (Math.round(amount * 100) * rate) / 10_000,
               ),
             }),
         paymentMethod: data.paymentMethod,
+        ...(gcash ? { status: "Awaiting payment", gcashRecipient: shop.gcashRecipient, gcashQr: { path: shop.gcashQr.path } } : {}),
         pickupCode: String(randomInt(100000, 1000000)),
       });
       res.status(201).json(
@@ -375,7 +388,7 @@ export function createApp({
         ? { shop: req.user.id }
         : { customer: req.user.id };
     await finalizeDueCash(filter);
-    res.json(
+    res.set("Cache-Control", "private, no-store").json(
       await Order.find(filter).sort({ createdAt: -1 }).populate(publicShop),
     );
   });
@@ -390,6 +403,7 @@ export function createApp({
       throw fail(404, "Order not found.");
     if (!order.files.some((f) => String(f.upload) === req.params.fileId))
       throw fail(404, "File not found.");
+    if (req.user.role === "shop") requireShopFileAccess(order);
     const file = await Upload.findById(validId(req.params.fileId));
     if (!file) throw fail(404, "File not found.");
     await sendPrivatePdf(res, fileStorage, file);
@@ -406,6 +420,15 @@ export function createApp({
   });
   app.post("/api/orders/:id/cash-pickup", auth, customer, async (req, res) => {
     res.json(await reportCashPickup(req.user.id, req.params.id, (order) => sendCashNotice(order, pushSender)));
+  });
+  app.post("/api/orders/:id/gcash-reference", auth, customer, async (req, res) => {
+    res.json(await submitGcashReference(req.params.id, req.user.id, req.body));
+  });
+  app.get("/api/orders/:id/gcash-qr", auth, customer, async (req, res) => {
+    const order = await Order.findOne({
+      _id: validId(req.params.id), customer: req.user.id, status: "Awaiting payment", paymentMethod: "gcash",
+    }).select("+gcashQr.path");
+    await sendGcashQr(res, fileStorage, order?.gcashQr);
   });
   app.post("/api/orders/:id/dispute-cash", auth, merchant, async (req, res) => {
     res.json(await disputeCashPickup(req.user.id, req.user.id, req.params.id, req.body));

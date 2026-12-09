@@ -32,6 +32,7 @@ export function OrderOutcome({ order }: { order: Order }) {
 
 export function EndOrderPanel({
   reject = false,
+  gcash = false,
   reason,
   onReason,
   busy,
@@ -39,6 +40,7 @@ export function EndOrderPanel({
   onConfirm,
 }: {
   reject?: boolean;
+  gcash?: boolean;
   reason: string;
   onReason: (value: string) => void;
   busy: boolean;
@@ -55,7 +57,9 @@ export function EndOrderPanel({
         <Text style={s.body}>
           {reject
             ? "Explain why you cannot print this order. The customer will see your reason."
-            : "This ends the booking before printing. No payment will be due."}
+            : gcash
+              ? "Only cancel if you haven’t sent the GCash payment. If you’ve already paid, submit your reference instead."
+              : "This ends the booking before printing. No payment will be due."}
         </Text>
         <Field
           label={reject ? "Rejection reason" : "Cancellation reason (optional)"}

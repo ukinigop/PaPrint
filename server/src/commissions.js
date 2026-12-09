@@ -6,6 +6,7 @@ import { finalizeDueCash } from "./cash-confirmations.js";
 const fail = (status, message) => Object.assign(new Error(message), { status });
 const manilaOffset = 8 * 60 * 60 * 1000;
 const reviewAfter = 3 * 24 * 60 * 60 * 1000;
+export const gcashCommissionRateBps = 500;
 
 function statementPeriod(value, now = new Date()) {
   const currentMonth = new Date(+now + manilaOffset).toISOString().slice(0, 7);
@@ -122,6 +123,7 @@ async function summarize(shops, period, includeStale) {
       rateBps: shop.commissionRateBps ?? null,
       openingBalance: balance - commission - adjustments + remitted,
       sales,
+      finalRevenue: sales - commission,
       commission,
       remitted,
       adjustments,

@@ -3,13 +3,18 @@ import { nextStatus, unresolvedCashStates } from "./domain.js";
 import { z } from "zod";
 export const publicShop = {
   path: "shop",
-  select: "-documents -ownerIdPhotos -photos.path -email -owner -reviews -rejectionReason -locationRequest -locationReviews",
+  select: "-documents -ownerIdPhotos -photos.path -email -owner -reviews -rejectionReason -locationRequest -locationReviews -gcashRecipient -gcashQr",
 };
 const fail = (status, message) => Object.assign(new Error(message), { status });
+export function requireShopFileAccess(order) {
+  if (order.paymentMethod === "gcash" && order.paymentStatus !== "paid")
+    throw fail(409, "Confirm the GCash payment before opening these files.");
+}
 export async function advanceOrder(shopId, id, status, notifyPickup) {
   if (!/^[a-f\d]{24}$/i.test(id)) throw fail(400, "Invalid order.");
   const order = await Order.findOne({ _id: id, shop: shopId });
   if (!order) throw fail(404, "Order not found.");
+  requireShopFileAccess(order);
   if (
     typeof status !== "string" ||
     !Object.hasOwn(nextStatus, order.status) ||
@@ -63,8 +68,9 @@ export async function endOrder({
     {
       _id: id,
       ...scope,
-      status: "Queued",
+      status: status === "Cancelled" ? { $in: ["Queued", "Awaiting payment"] } : "Queued",
       "cashConfirmation.state": { $nin: unresolvedCashStates },
+      "gcashPayment.state": { $nin: ["pending", "disputed"] },
       $or: [{ paymentStatus: "unpaid" }, { paymentStatus: { $exists: false } }],
     },
     {
@@ -86,7 +92,7 @@ export async function endOrder({
     return existing;
   throw fail(
     409,
-    "The order stage changed. Only unpaid Preparing orders can be cancelled or rejected. Refresh to see the latest status.",
+    "This order can no longer be cancelled or rejected. Refresh to see the latest payment and order status.",
   );
 }
 export async function confirmPayment(shopId, id) {

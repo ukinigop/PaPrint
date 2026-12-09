@@ -14,14 +14,31 @@ export function OwnerIdPhoto({
   base: string;
   photo: { _id: string; side: OwnerIdSide };
 }) {
+  return (
+    <PrivatePhoto
+      route={`${base}/${photo.side}/${photo._id}`}
+      label={`${photo.side === "front" ? "Front" : "Back"} of owner ID`}
+      aspectRatio={1.6}
+    />
+  );
+}
+
+export function PrivatePhoto({
+  route,
+  label,
+  aspectRatio = 1,
+}: {
+  route: string;
+  label: string;
+  aspectRatio?: number;
+}) {
   const s = useStyles();
   const [failed, setFailed] = useState(false);
-  const route = `${base}/${photo.side}/${photo._id}`;
   const source = useMemo(() => privateImageSource(route), [route]);
   if (failed)
     return (
       <View>
-        <Text style={s.small}>Couldn’t load the {photo.side} of the ID.</Text>
+        <Text style={s.small}>Couldn’t load this image.</Text>
         <LinkText onPress={() => setFailed(false)}>Retry photo</LinkText>
       </View>
     );
@@ -30,10 +47,10 @@ export function OwnerIdPhoto({
       source={source}
       cachePolicy="none"
       contentFit="contain"
-      accessibilityLabel={`${photo.side === "front" ? "Front" : "Back"} of owner ID`}
+      accessibilityLabel={label}
       style={{
         width: "100%",
-        aspectRatio: 1.6,
+        aspectRatio,
         borderRadius: 8,
         maxHeight: 320,
       }}

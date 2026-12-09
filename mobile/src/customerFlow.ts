@@ -49,6 +49,7 @@ export async function placeBooking(
   draft: Draft,
   amount: number,
   request: (body: string) => Promise<Order>,
+  paymentMethod: "pickup" | "gcash" = draft.shop?.acceptsGcash ? "gcash" : "pickup",
 ): Promise<
   { order: Order; amount?: never } | { amount: number; order?: never }
 > {
@@ -60,7 +61,7 @@ export async function placeBooking(
         settings: draft.settings,
         notes: draft.notes,
         requestKey: draft.requestKey,
-        paymentMethod: "pickup",
+        paymentMethod,
         expectedAmount: amount,
       }),
     );

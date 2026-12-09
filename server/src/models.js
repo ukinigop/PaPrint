@@ -83,6 +83,12 @@ export const Shop = model(
         default: "approved",
       },
       contact: String,
+      acceptsGcash: { type: Boolean, default: false },
+      gcashRecipient: {
+        type: new Schema({ name: String, mobile: String }, { _id: false }),
+        select: false,
+      },
+      gcashQr: { type: new Schema({ path: String }), select: false },
       email: String,
       hours: String,
       representative: String,
@@ -155,6 +161,7 @@ export const Order = model(
     status: {
       type: String,
       enum: [
+        "Awaiting payment",
         "Queued",
         "Printing",
         "Ready for pickup",
@@ -193,6 +200,18 @@ export const Order = model(
       default: "unpaid",
     },
     paidAt: Date,
+    gcashRecipient: new Schema({ name: String, mobile: String }, { _id: false }),
+    gcashQr: new Schema({ path: { type: String, select: false } }),
+    gcashPayment: {
+      type: new Schema({
+        reference: { type: String, required: true },
+        state: { type: String, enum: ["pending", "disputed", "confirmed", "dismissed"], required: true },
+        submittedAt: { type: Date, required: true },
+        dispute: new Schema({ reason: String, at: Date, actor: String }, { _id: false }),
+        resolution: new Schema({ reason: String, at: Date, actor: String, source: String }, { _id: false }),
+      }, { _id: false }),
+      default: undefined,
+    },
     cashConfirmation: {
       type: new Schema({
         state: { type: String, enum: ["pending", "disputed", "confirmed", "dismissed"], required: true },
@@ -223,14 +242,22 @@ Order.schema.set("toJSON", {
   transform(_order, json) {
     delete json.commissionRateBps;
     delete json.commissionCentavos;
+    if (json.gcashQr) delete json.gcashQr.path;
     if (json.cashConfirmation?.dispute) delete json.cashConfirmation.dispute.actor;
     if (json.cashConfirmation?.resolution) delete json.cashConfirmation.resolution.actor;
+    if (json.gcashPayment?.dispute) delete json.gcashPayment.dispute.actor;
+    if (json.gcashPayment?.resolution) delete json.gcashPayment.resolution.actor;
     return json;
   },
 });
 Order.schema.index({ customer: 1, requestKey: 1 }, { unique: true });
 Order.schema.index({ shop: 1, paidAt: 1 });
 Order.schema.index({ "cashConfirmation.state": 1, "cashConfirmation.deadline": 1 });
+Order.schema.index({ shop: 1, "gcashPayment.reference": 1 }, {
+  unique: true,
+  partialFilterExpression: { "gcashPayment.state": "confirmed" },
+});
+Order.schema.index({ "gcashPayment.state": 1, _id: 1 });
 export const CommissionEntry = model(
   "CommissionEntry",
   new Schema({

@@ -23,8 +23,8 @@ import { useAppearance } from "./Appearance";
 import { AppearanceSettings } from "./AppearanceSettings";
 import { LocationReviews } from "./LocationReviews";
 import { AdminCommissions } from "./Commissions";
-import { CashDisputes } from "./CashDisputes";
-import { OwnerIdPhoto } from "./OwnerIdPhoto";
+import { PaymentReviews } from "./CashDisputes";
+import { OwnerIdPhoto, PrivatePhoto } from "./OwnerIdPhoto";
 import { ownerIdSides } from "./ownerForm";
 import { shopMapUrl, shopHours } from "./shopDiscovery";
 
@@ -405,6 +405,13 @@ function Registrations({
                   ) : null;
                 })}
                 {!selected.ownerIdPhotos?.length && <Text style={s.small}>No owner ID photos on file.</Text>}
+                <View style={s.rule} />
+                <Text style={s.cardTitle}>GCash payment details</Text>
+                <Pair label="Business name" value={selected.gcashRecipient?.name ?? "Missing"} />
+                <Pair label="Mobile number" value={selected.gcashRecipient?.mobile ?? "Missing"} />
+                {selected.gcashQr ? (
+                  <PrivatePhoto key={selected.gcashQr._id} route={`/admin/shops/${selected._id}/gcash-qr/${selected.gcashQr._id}`} label="Shop GCash business QR" />
+                ) : <Text style={s.small}>GCash business QR is missing.</Text>}
                 {!!selected.documents?.length && (
                   <>
                   <Text style={s.cardTitle}>Previously submitted documents</Text>
@@ -437,7 +444,7 @@ function Registrations({
                     <Button
                       title="Approve partner"
                       loading={action === "approved"}
-                      disabled={!!action || loading || !selected.coordinates}
+                      disabled={!!action || loading || !selected.coordinates || !selected.gcashQr || !selected.gcashRecipient}
                       onPress={() => void decide("approved")}
                     />
                     <Button
@@ -526,8 +533,8 @@ export function Admin({ id, status }: { id: string; status?: string }) {
   const { colors, scheme } = useAppearance();
   const app = useApp();
   const wide = useWindowDimensions().width >= 960;
-  const { view, shopId, month } = useLocalSearchParams<{ view?: string; shopId?: string; month?: string }>();
-  const activeTab = view === "locations" || view === "commissions" || view === "cash-disputes" ? view : "registrations";
+  const { view, month } = useLocalSearchParams<{ view?: string; month?: string }>();
+  const activeTab = view === "locations" || view === "commissions" || view === "cash-disputes" || view === "gcash-payments" ? view : "registrations";
   const commissions = activeTab === "commissions";
   const filter = filters.find((value) => value === status) ?? "submitted";
   const detailOnly = !wide && !!id && activeTab === "registrations";
@@ -558,7 +565,7 @@ export function Admin({ id, status }: { id: string; status?: string }) {
         behavior={Platform.OS === "ios" ? "padding" : undefined}
       >
         <ScrollView
-          key={commissions ? shopId || activeTab : id || activeTab}
+          key={commissions ? activeTab : id || activeTab}
           keyboardShouldPersistTaps="handled"
           contentContainerStyle={{
             padding: wide ? 32 : 16,
@@ -615,7 +622,7 @@ export function Admin({ id, status }: { id: string; status?: string }) {
           {!detailOnly && (
             <>
               <Text accessibilityRole="header" style={s.heading}>
-                {commissions ? "Commissions" : activeTab === "cash-disputes" ? "Cash disputes" : "Partner approvals"}
+                {commissions ? "Commissions" : activeTab === "gcash-payments" ? "GCash payments" : activeTab === "cash-disputes" ? "Cash disputes" : "Partner approvals"}
               </Text>
               <View
                 style={{
@@ -630,6 +637,7 @@ export function Admin({ id, status }: { id: string; status?: string }) {
                   ["registrations", "Registrations"],
                   ["locations", "Location changes"],
                   ["commissions", "Commissions"],
+                  ["gcash-payments", "GCash payments"],
                   ["cash-disputes", "Cash disputes"],
                 ] as const).map(
                   ([tab, label]) => {
@@ -675,9 +683,11 @@ export function Admin({ id, status }: { id: string; status?: string }) {
             </>
           )}
           {commissions ? (
-            <AdminCommissions shopId={shopId} month={month} />
+            <AdminCommissions month={month} />
           ) : activeTab === "cash-disputes" ? (
-            <CashDisputes />
+            <PaymentReviews key="cash" kind="cash" />
+          ) : activeTab === "gcash-payments" ? (
+            <PaymentReviews key="gcash" kind="gcash" />
           ) : activeTab === "locations" ? (
             <LocationReviews />
           ) : (

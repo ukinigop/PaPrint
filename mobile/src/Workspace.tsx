@@ -1,6 +1,7 @@
 import {
   canEndOrder,
   cashUnderReview,
+  gcashLocked,
   isActiveOrder,
   isTerminalOrder,
   isCancelledOrRejected,
@@ -38,7 +39,7 @@ import {
 } from "./design";
 import { MotionButton as Button, SuccessNotice } from "./motion";
 import * as api from "./api";
-import type { Order, Shop } from "./types";
+import type { GcashRecipient, Order, Shop } from "./types";
 import { OwnerFilePrint } from "./OwnerFilePrint";
 import { OwnerFileDownload } from "./OwnerFileDownload";
 import { Brand } from "./Brand";
@@ -48,9 +49,10 @@ import { canEstimatePickup } from "./pickupEstimate";
 import { ShopLocationPicker } from "./ShopLocationPicker";
 import { OwnerLocation } from "./OwnerLocation";
 import { OwnerCommissions } from "./Commissions";
-import { OwnerIdPhoto } from "./OwnerIdPhoto";
+import { OwnerIdPhoto, PrivatePhoto } from "./OwnerIdPhoto";
 import { ShopPhotosPanel } from "./ShopPhotosPanel";
 import { CashPickupDetails, ShopCashResponse } from "./CashPickup";
+import { GcashQrUpload, ShopGcashPayment, ShopGcashSettings } from "./GcashPayment";
 import { filePrintRange } from "./printing";
 import {
   ownerSnapshot,
@@ -73,7 +75,7 @@ const viewIcons = {
 } as const;
 const activeStages = ["Queued", "Printing", "Ready for pickup"] as const;
 const historyStages = ["Collected", "Cancelled", "Rejected"] as const;
-const queueScopes = ["Active", "History", "All orders"] as const;
+const queueScopes = ["Active", "Payments", "History", "All orders"] as const;
 type QueueScope = (typeof queueScopes)[number];
 
 export function Workspace({
@@ -124,6 +126,8 @@ export function Workspace({
     open,
     latitude,
     longitude,
+    gcashName,
+    gcashMobile,
   } = form.values;
   const dirty = ownerDirty(form);
   const edit = <K extends keyof OwnerValues>(key: K, value: OwnerValues[K]) => {
@@ -166,6 +170,7 @@ export function Workspace({
   const order = app.ownerOrders.find((o) => o._id === id);
   const cashRequests = app.ownerOrders.filter((o) => o.cashConfirmation?.state === "pending")
     .sort((a, b) => (a.cashConfirmation?.deadline ?? "").localeCompare(b.cashConfirmation?.deadline ?? ""));
+  const gcashRequests = app.ownerOrders.filter((o) => o.status === "Awaiting payment" && o.gcashPayment?.state === "pending");
   const registering = view === "Business registration";
   const title = id
     ? "Order " + orderCode(id)
@@ -207,7 +212,9 @@ export function Workspace({
       throw new Error(
         "Your shop details changed in another session. Reload the latest settings before continuing.",
       );
-    if (shop && !dirty) return shop;
+    if (shop && !dirty && shop.gcashRecipient) return shop;
+    if (gcashName.trim().length < 2 || !/^09\d{9}$/.test(gcashMobile))
+      throw new Error("Enter your GCash business name and an 11-digit mobile number starting with 09.");
     const next = await api.request<Shop>("/workspace", {
       method: "PUT",
       body: JSON.stringify({
@@ -227,6 +234,7 @@ export function Workspace({
         hours,
         monoRate: Number(mono),
         colorRate: Number(color),
+        gcashRecipient: { name: gcashName.trim(), mobile: gcashMobile },
       }),
     });
     app.setWorkspace(next);
@@ -240,7 +248,7 @@ export function Workspace({
       setStep(await prepareRegistrationStep(target, save));
     } catch (e) {
       setStep(
-        (e as { code?: string }).code === "MISSING_OWNER_ID_PHOTOS"
+        ["MISSING_OWNER_ID_PHOTOS", "MISSING_GCASH_QR"].includes((e as { code?: string }).code ?? "")
           ? registrationSteps[1]
           : registrationSteps[0],
       );
@@ -286,11 +294,12 @@ export function Workspace({
       previous.map((item) => (item._id === updated._id ? updated : item)),
     );
   }
-  const scopedOrders = app.ownerOrders.filter(
-    (o) =>
-      scope === "All orders" ||
-      (scope === "Active" ? isActiveOrder(o) : isTerminalOrder(o)),
-  );
+  const scopedOrders = app.ownerOrders.filter((o) => {
+    if (scope === "All orders") return true;
+    if (scope === "Payments") return o.status === "Awaiting payment";
+    if (scope === "History") return isTerminalOrder(o);
+    return isActiveOrder(o) && o.status !== "Awaiting payment";
+  });
   const search = query.trim().toLowerCase();
   const orderList = scopedOrders.filter(
     (o) =>
@@ -313,6 +322,35 @@ export function Workspace({
       }
     });
   }
+  async function respondToGcash(order: Order, reason?: string) {
+    const reference = order.gcashPayment?.reference;
+    if (!reference) return;
+    await run("gcash-review", async () => {
+      try {
+        const updated = await api.request<Order>(`/workspace/orders/${order._id}/gcash-review`, {
+          method: "POST",
+          body: JSON.stringify({ reference, decision: reason ? "dispute" : "confirm", reason }),
+        });
+        app.setOwnerOrders((previous) => previous.map((item) => item._id === updated._id ? updated : item));
+      } finally {
+        await app.refresh(true, true);
+      }
+    });
+  }
+  async function saveGcash(recipient: GcashRecipient | null) {
+    await run("gcash-settings", async () => {
+      try {
+        const next = await api.request<Shop>("/workspace/gcash", {
+          method: "PATCH",
+          body: JSON.stringify({ recipient, expectedVersion: shop?.__v ?? 0 }),
+        });
+        app.setWorkspace(next);
+        setNotice(recipient ? "GCash payment settings saved." : "GCash disabled. New bookings are paused.");
+      } finally {
+        await app.refresh(true, true);
+      }
+    });
+  }
   return (
     <SafeAreaView style={s.safe}>
       <KeyboardAvoidingView
@@ -320,7 +358,7 @@ export function Workspace({
         style={{
           flex: 1,
           width: "100%",
-          maxWidth: 1440,
+          maxWidth: Platform.OS === "web" ? undefined : 1440,
           alignSelf: "center",
           flexDirection: wide ? "row" : "column",
           backgroundColor: colors.canvas,
@@ -448,8 +486,8 @@ export function Workspace({
               )}
             </View>
             {!id && view === "Orders" && approved && (
-              <Pill tone={shop.open ? "positive" : "neutral"}>
-                {shop.open ? "Open for bookings" : "Closed for bookings"}
+              <Pill tone={shop.open && shop.acceptsGcash ? "positive" : "neutral"}>
+                {shop.open && shop.acceptsGcash ? "Open for bookings" : "Closed for bookings"}
               </Pill>
             )}
           </View>
@@ -588,6 +626,9 @@ export function Workspace({
                     <Pair label="Business hours" value={shop?.hours || hours} />
                     <Pair label="Contact" value={shop?.contact || contact} />
                     <Pair label="Business email" value={shop?.email || email} />
+                    <Pair label="GCash business name" value={gcashName} />
+                    <Pair label="GCash mobile number" value={gcashMobile} />
+                    {shop?.gcashQr && <PrivatePhoto key={shop.gcashQr._id} route={`/workspace/gcash-qr/${shop.gcashQr._id}`} label="GCash business QR for review" />}
                     <Pair
                       label="B&W / color per page"
                       value={
@@ -600,7 +641,7 @@ export function Workspace({
                     {ownerIdSides.map((side) => (
                       <Pair key={side} label={side === "front" ? "Front of ID" : "Back of ID"} value={shop?.ownerIdPhotos?.some((photo) => photo.side === side) ? "Uploaded" : "Missing"} />
                     ))}
-                    <LinkText onPress={() => { setConfirm(false); setStep(registrationSteps[1]); }}>Edit ID photos →</LinkText>
+                    <LinkText onPress={() => { setConfirm(false); setStep(registrationSteps[1]); }}>Edit ID photos or GCash QR →</LinkText>
                     <LinkText onPress={() => setStep(registrationSteps[0])}>
                       Edit registration details →
                     </LinkText>
@@ -630,7 +671,7 @@ export function Workspace({
                         {confirm ? "☑" : "☐"}
                       </Text>
                       <Text style={[s.small, { flex: 1 }]}>
-                        I confirm these details are accurate and both photos show my valid ID.
+                        I confirm the payment details and QR belong to my shop, and both photos show my valid ID.
                       </Text>
                     </Pressable>
                     <Button
@@ -641,6 +682,7 @@ export function Workspace({
                         !confirm ||
                         !shop ||
                         !shop.coordinates ||
+                        !shop.gcashQr ||
                         !hasOwnerIdPhotos(shop) ||
                         form.conflict
                       }
@@ -736,6 +778,9 @@ export function Workspace({
                           value={hours}
                           onChangeText={setHours}
                         />
+                        <Field label="GCash business name" value={gcashName} onChangeText={(value) => edit("gcashName", value)} maxLength={100} />
+                        <Field label="GCash mobile number" value={gcashMobile} onChangeText={(value) => edit("gcashMobile", value)} keyboardType="number-pad" maxLength={11} />
+                        <Text style={s.small}>Required for bookings. Customers use these details to pay your shop before printing.</Text>
                         <View style={{ flexDirection: "row", gap: 16 }}>
                           <View style={{ flex: 1 }}>
                             <Field
@@ -779,6 +824,9 @@ export function Workspace({
                             </View>
                           );
                         })}
+                        <View style={s.rule} />
+                        <GcashQrUpload qr={shop?.gcashQr} disabled={busy || !shop} loading={pending === "gcash-qr"}
+                          upload={() => void run("gcash-qr", () => uploadPhoto("/workspace/gcash-qr"))} />
                       </Card>
                     )}
                   </View>
@@ -793,7 +841,7 @@ export function Workspace({
                   <Button
                     title={
                       step === registrationSteps[0]
-                        ? "Save & continue to owner ID"
+                        ? "Save & continue to uploads"
                         : "Continue to review"
                     }
                     loading={pending === "continue-registration"}
@@ -801,7 +849,7 @@ export function Workspace({
                       busy ||
                       form.conflict ||
                       (step === registrationSteps[1] &&
-                        !hasOwnerIdPhotos(shop))
+                        (!hasOwnerIdPhotos(shop) || !shop?.gcashQr))
                     }
                     onPress={() =>
                       void run("continue-registration", () =>
@@ -823,7 +871,7 @@ export function Workspace({
                 style={{
                   flexDirection: wide
                     ? "row"
-                    : order.status === "Ready for pickup"
+                    : order.status === "Ready for pickup" || order.status === "Awaiting payment"
                       ? "column-reverse"
                       : "column",
                   gap: 16,
@@ -866,7 +914,7 @@ export function Workspace({
                       <Text style={s.body}>{order.notes}</Text>
                     </View>
                   )}
-                  {order.status === "Queued" && approved && !cashUnderReview(order) && (
+                  {order.status === "Queued" && approved && !cashUnderReview(order) && !gcashLocked(order) && (
                     <Button
                       title="Start printing"
                       disabled={busy}
@@ -878,6 +926,7 @@ export function Workspace({
                   )}
                   <View style={s.rule} />
                   <Text style={s.cardTitle}>Documents</Text>
+                  {gcashLocked(order) && <Text style={s.small}>Files unlock after GCash payment is confirmed.</Text>}
                   {Platform.OS === "web" && order.status === "Printing" && (
                     <Text style={s.small}>
                       Use the booked paper, copies, color and sides in your
@@ -913,10 +962,10 @@ export function Workspace({
                               range.
                             </Text>
                           ))}
-                        <OwnerFileDownload
+                        {approved && !gcashLocked(order) && <OwnerFileDownload
                           orderId={order._id}
                           fileId={f.upload}
-                        />
+                        />}
                       </View>
                     );
                   })}
@@ -954,13 +1003,17 @@ export function Workspace({
                       value={money(order.amount)}
                     />
                     <Pill>{paymentLabel(order)}</Pill>
+                    {approved && order.paymentMethod === "gcash" && !isCancelledOrRejected(order) && (
+                      <ShopGcashPayment key={order._id} order={order} busy={busy}
+                        confirm={() => void respondToGcash(order)} dispute={(reason) => void respondToGcash(order, reason)} />
+                    )}
                     {order.cashConfirmation && <CashPickupDetails confirmation={order.cashConfirmation} />}
                     {approved && order.cashConfirmation?.state === "pending" && (
                       <ShopCashResponse key={order._id} amount={order.amount} busy={busy}
                         confirming={pending === "payment"} disputing={pending === "dispute"}
                         confirm={() => void respondToCash(order)} dispute={(reason) => void respondToCash(order, reason)} />
                     )}
-                    {isActiveOrder(order) && (
+                    {isActiveOrder(order) && !gcashLocked(order) && (
                       <Pair label="Pickup code" value={order.pickupCode} />
                     )}
                     {order.status === "Ready for pickup" && !cashUnderReview(order) && (
@@ -1021,7 +1074,7 @@ export function Workspace({
                         />
                       </Card>
                     )}
-                  {canEndOrder(order) &&
+                  {order.paymentMethod !== "gcash" && canEndOrder(order) &&
                     shop?.registrationStatus === "approved" &&
                     (rejecting?.id === order._id ? (
                       <EndOrderPanel
@@ -1086,6 +1139,18 @@ export function Workspace({
             <OwnerCommissions />
           ) : view === "Orders" ? (
             <>
+              {approved && !removed && !shop?.acceptsGcash && (
+                <Card tint>
+                  <Text style={s.body}>Enable GCash to open this shop for new orders.</Text>
+                  <LinkText onPress={() => go("Shop profile")}>Set up GCash →</LinkText>
+                </Card>
+              )}
+              {gcashRequests.length > 0 && (
+                <Card tint>
+                  <Text style={s.cardTitle}>{gcashRequests.length === 1 ? "GCash payment awaiting verification" : `${gcashRequests.length} GCash payments awaiting verification`}</Text>
+                  <LinkText onPress={() => router.push({ pathname: "/workspace", params: { id: gcashRequests[0]._id, view: "Orders", fromQueue: "1" } })}>Review next GCash payment →</LinkText>
+                </Card>
+              )}
               {cashRequests.length > 0 && (
                 <Card tint>
                   <Text style={s.cardTitle}>{cashRequests.length === 1 ? "Cash payment awaiting confirmation" : `${cashRequests.length} cash payments awaiting confirmation`}</Text>
@@ -1126,7 +1191,7 @@ export function Workspace({
                   setStatusFilter(null);
                 }}
               />
-              {scope !== "All orders" && (
+              {(scope === "Active" || scope === "History") && (
                 <View
                   style={{ flexDirection: "row", flexWrap: "wrap", gap: 6 }}
                 >
@@ -1312,6 +1377,8 @@ export function Workspace({
                           ? "No matching orders"
                           : scope === "Active"
                             ? "No active orders"
+                            : scope === "Payments"
+                              ? "No orders awaiting payment"
                             : scope === "History"
                               ? "No past orders"
                               : "No orders yet"}
@@ -1337,6 +1404,9 @@ export function Workspace({
                 onRemove={(id) => void run(id, async () => {
                   app.setWorkspace(await api.request<Shop>(`/workspace/photos/${id}`, { method: "DELETE" }));
                 })} />
+              <ShopGcashSettings key={`${shop._id}:${shop.acceptsGcash}:${shop.gcashRecipient?.name}:${shop.gcashRecipient?.mobile}`}
+                shop={shop} busy={busy} save={(recipient) => void saveGcash(recipient)} uploadingQr={pending === "gcash-qr"}
+                uploadQr={() => void run("gcash-qr", () => uploadPhoto("/workspace/gcash-qr"))} />
               <Card>
                 <Text style={s.cardTitle}>Operating settings</Text>
                 <View style={s.between}>
@@ -1347,7 +1417,7 @@ export function Workspace({
                     accessibilityLabel="Open for bookings"
                     value={open}
                     onValueChange={setOpen}
-                    disabled={busy}
+                    disabled={busy || !shop.acceptsGcash}
                   />
                 </View>
 

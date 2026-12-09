@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import multer from "multer";
 import sharp from "sharp";
+import jsQR from "jsqr";
 import { Shop } from "./models.js";
 
 const fail = (status, message) => Object.assign(new Error(message), { status });
@@ -82,6 +83,13 @@ export async function sendOwnerIdPhoto(req, res, fileStorage) {
     .send(await fileStorage.read(photo.path));
 }
 
+export async function sendGcashQr(res, fileStorage, photo) {
+  if (!photo?.path) throw fail(404, "GCash QR image not found.");
+  res.type(imageType).set("Cache-Control", "private, no-store");
+  if (res.req.query.download === "1") res.attachment("paprint-gcash-qr.jpg");
+  res.send(await fileStorage.read(photo.path));
+}
+
 async function removeStoredPhoto(fileStorage, path) {
   if (!path) return;
   try {
@@ -154,6 +162,59 @@ export function installWorkspacePhotos(
         throw error;
       }
       res.status(201).json(safe(req.shop));
+    },
+  );
+
+  app.get("/api/workspace/gcash-qr/:photoId", ...access, (req, res) =>
+    sendGcashQr(
+      res,
+      fileStorage,
+      req.shop.gcashQr?.id === req.params.photoId ? req.shop.gcashQr : null,
+    ),
+  );
+  app.post(
+    "/api/workspace/gcash-qr",
+    ...access,
+    editable,
+    uploadPhoto,
+    async (req, res) => {
+      const { shop } = req;
+      if (shop.registrationStatus === "submitted")
+        throw fail(
+          409,
+          "Payment details are locked while the application is under review.",
+        );
+      if (shop.registrationStatus === "approved" && shop.acceptsGcash)
+        throw fail(409, "Turn off GCash before replacing the payment QR.");
+      const bytes = await normalizePhoto(req.file, 2048);
+      const { data, info } = await sharp(bytes)
+        .ensureAlpha()
+        .raw()
+        .toBuffer({ resolveWithObject: true });
+      if (
+        !jsQR(
+          new Uint8ClampedArray(data.buffer, data.byteOffset, data.byteLength),
+          info.width,
+          info.height,
+        )?.data
+      )
+        throw fail(
+          400,
+          "Upload a clear image with a readable GCash merchant QR code.",
+        );
+      const previousPath = shop.gcashQr?.path;
+      const path = await fileStorage.put(bytes, imageType);
+      try {
+        shop.gcashQr = { path };
+        await shop.save();
+      } catch (error) {
+        await removeStoredPhoto(fileStorage, path);
+        throw error;
+      }
+      // Approved shops may have unpaid orders using the previous QR image.
+      if (shop.registrationStatus !== "approved")
+        await removeStoredPhoto(fileStorage, previousPath);
+      res.status(201).json(safe(shop));
     },
   );
 

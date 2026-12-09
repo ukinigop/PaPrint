@@ -339,6 +339,14 @@ export async function openPrivatePdf(
   fileId: string,
   shopToken = "",
 ) {
+  return downloadPrivateFile(route, `paprint-${fileId}.pdf`, "application/pdf", "com.adobe.pdf", shopToken);
+}
+
+export async function saveGcashQr(orderId: string) {
+  return downloadPrivateFile(`/orders/${encodeURIComponent(orderId)}/gcash-qr?download=1`, "paprint-gcash-qr.jpg", "image/jpeg", "public.jpeg");
+}
+
+async function downloadPrivateFile(route: string, filename: string, mimeType: string, uti: string, shopToken = "") {
   const current = captureSession();
   const downloadToken = shopToken || token;
   const url = `${baseUrl}/api${route}`;
@@ -352,7 +360,7 @@ export async function openPrivatePdf(
     const blobUrl = URL.createObjectURL(blob);
     const anchor = document.createElement("a");
     anchor.href = blobUrl;
-    anchor.download = `paprint-${fileId}.pdf`;
+    anchor.download = filename;
     anchor.click();
     setTimeout(() => URL.revokeObjectURL(blobUrl), 1000);
   } else {
@@ -361,7 +369,7 @@ export async function openPrivatePdf(
     requireCurrent(current);
     const file = await File.downloadFileAsync(
       url,
-      new File(Paths.cache, `paprint-${fileId}.pdf`),
+      new File(Paths.cache, filename),
       {
         headers: { Authorization: `Bearer ${downloadToken}` },
         idempotent: true,
@@ -371,8 +379,8 @@ export async function openPrivatePdf(
     if (await Sharing.isAvailableAsync()) {
       requireCurrent(current);
       await Sharing.shareAsync(file.uri, {
-        mimeType: "application/pdf",
-        UTI: "com.adobe.pdf",
+        mimeType,
+        UTI: uti,
       });
     } else throw new Error("File sharing is unavailable on this device.");
   }

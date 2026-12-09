@@ -6,19 +6,23 @@ import { Card, Field, money, orderCode, Pair } from "./design";
 import { MotionButton as Button, SuccessNotice } from "./motion";
 import { pickupTimeLabel } from "./pickupEstimate";
 import { useStyles } from "./styles";
-import type { CashConfirmation } from "./types";
+import type { CashConfirmation, GcashPayment, GcashRecipient } from "./types";
 import { Text } from "./ui";
 
 type Item = {
   _id: string;
   amount: number;
   shop?: { name: string; contact?: string };
-  cashConfirmation: CashConfirmation;
+  cashConfirmation?: CashConfirmation;
+  gcashPayment?: GcashPayment;
+  gcashRecipient?: GcashRecipient;
 };
 type Page = { items: Item[]; next: string | null };
 
-export function CashDisputes() {
+export function PaymentReviews({ kind }: { kind: "cash" | "gcash" }) {
   const s = useStyles();
+  const gcash = kind === "gcash";
+  const route = gcash ? "/admin/gcash-payments" : "/admin/cash-disputes";
   const [page, setPage] = useState<Page>();
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
@@ -33,18 +37,18 @@ export function CashDisputes() {
     setLoading(true);
     try {
       const result = await api.request<Page>(
-        `/admin/cash-disputes${after ? `?after=${encodeURIComponent(after)}` : ""}`,
+        `${route}${after ? `?after=${encodeURIComponent(after)}` : ""}`,
       );
       if (request === generation.current) setPage(result);
     } catch (err) {
       if (request === generation.current)
         setError(
-          err instanceof Error ? err.message : "Unable to load disputes.",
+          err instanceof Error ? err.message : "Unable to load payment reports.",
         );
     } finally {
       if (request === generation.current) setLoading(false);
     }
-  }, []);
+  }, [route]);
   useFocusEffect(
     useCallback(() => {
       void load();
@@ -55,24 +59,25 @@ export function CashDisputes() {
   );
 
   async function resolve(
-    id: string,
+    item: Item,
     decision: "confirm" | "dismiss",
     reason: string,
   ) {
     if (lock.current) return;
+    const id = item._id;
     lock.current = true;
     setActive(`${id}:${decision}`);
     setError("");
     setNotice("");
     try {
-      await api.request(`/admin/cash-disputes/${id}/resolve`, {
+      await api.request(`${route}/${id}/resolve`, {
         method: "POST",
-        body: JSON.stringify({ decision, reason }),
+        body: JSON.stringify({ decision, reason, reference: item.gcashPayment?.reference }),
       });
       setNotice(
         decision === "confirm"
-          ? "Payment confirmed. Commission recorded."
-          : "Cash report dismissed.",
+          ? gcash ? "Payment confirmed. The shop can now access the files." : "Payment confirmed. Commission recorded."
+          : "Payment report dismissed.",
       );
       setPage(
         (previous) =>
@@ -97,8 +102,8 @@ export function CashDisputes() {
       <View style={[s.between, { flexWrap: "wrap" }]}>
         <Text style={s.body}>
           {loading
-            ? "Loading cash disputes…"
-            : "Review reports the shop disputed before the deadline."}
+            ? "Loading payment reports…"
+            : gcash ? "Check the reference and amount against the shop’s GCash history before confirming." : "Review reports the shop disputed before the deadline."}
         </Text>
         <Button
           title="Refresh"
@@ -114,11 +119,11 @@ export function CashDisputes() {
         </Text>
       )}
       {!loading && !error && !page?.items.length && !page?.next && (
-        <Text style={s.muted}>No cash disputes to review.</Text>
+        <Text style={s.muted}>{gcash ? "No GCash payments to review." : "No cash disputes to review."}</Text>
       )}
       {page?.items.map((item) => (
         <DisputeCard
-          key={item._id}
+          key={item._id + (item.gcashPayment?.reference ?? "")}
           item={item}
           active={active}
           disabled={loading || !!active}
@@ -147,21 +152,25 @@ function DisputeCard({
   active: string;
   disabled: boolean;
   resolve: (
-    id: string,
+    item: Item,
     decision: "confirm" | "dismiss",
     reason: string,
   ) => Promise<void>;
 }) {
   const s = useStyles();
   const [reason, setReason] = useState("");
-  const { reportedAt, dispute } = item.cashConfirmation;
+  const { gcashPayment, cashConfirmation } = item;
+  const submittedAt = gcashPayment?.submittedAt ?? cashConfirmation?.reportedAt;
+  const dispute = gcashPayment?.dispute ?? cashConfirmation?.dispute;
   return (
     <Card>
       <Text style={s.cardTitle}>
         {item.shop?.name || "Shop"} · {orderCode(item._id)}
       </Text>
-      <Pair label="Reported cash" value={money(item.amount)} />
-      <Pair label="Customer confirmation" value={pickupTimeLabel(reportedAt)} />
+      <Pair label="Order amount" value={money(item.amount)} />
+      {gcashPayment && <Pair label="GCash reference" value={gcashPayment.reference} />}
+      {item.gcashRecipient && <Pair label="GCash recipient" value={`${item.gcashRecipient.name} · ${item.gcashRecipient.mobile}`} />}
+      {submittedAt && <Pair label="Submitted" value={pickupTimeLabel(submittedAt)} />}
       {item.shop?.contact && (
         <Pair label="Shop contact" value={item.shop.contact} />
       )}
@@ -184,14 +193,14 @@ function DisputeCard({
           title="Confirm payment"
           disabled={disabled || !reason.trim()}
           loading={active === `${item._id}:confirm`}
-          onPress={() => void resolve(item._id, "confirm", reason.trim())}
+          onPress={() => void resolve(item, "confirm", reason.trim())}
         />
         <Button
           title="Dismiss report"
           secondary
           disabled={disabled || !reason.trim()}
           loading={active === `${item._id}:dismiss`}
-          onPress={() => void resolve(item._id, "dismiss", reason.trim())}
+          onPress={() => void resolve(item, "dismiss", reason.trim())}
         />
       </View>
     </Card>

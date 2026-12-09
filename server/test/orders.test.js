@@ -9,7 +9,7 @@ import request from "supertest";
 import { PDFDocument, PDFName } from "pdf-lib";
 import sharp from "sharp";
 import { createHash, randomUUID } from "node:crypto";
-import { createApp } from "../src/app.js";
+import { createApp as createCurrentApp } from "../src/app.js";
 import { gridFsStorage } from "../src/storage.js";
 import express from "express";
 import hostedHandler from "../../api/index.js";
@@ -31,6 +31,7 @@ let mongo,
   key;
 const delivered = [];
 const auth = (token) => ({ Authorization: `Bearer ${token}` });
+const createApp = (options) => createCurrentApp({ ...options, allowLegacyCashBookings: true });
 const photoFixture = (background) =>
   sharp({ create: { width: 120, height: 80, channels: 3, background } })
     .png()
@@ -428,6 +429,7 @@ test("Vercel entry point connects to MongoDB and serves API routes", async () =>
     const entry = express();
     entry.use(hostedHandler);
     await request(entry).get("/api/health").expect(200, { ok: true });
+    await Shop.updateOne({ _id: shop._id }, { acceptsGcash: true, gcashRecipient: { name: "Test Shop", mobile: "09123456789" }, gcashQr: { path: "test-checkout-qr" } });
     const config = await request(entry).get("/api/config").expect(200);
     assert.equal(config.body.maxUploadBytes, 25 * 1024 * 1024);
     assert.equal(config.body.maxDirectUploadBytes, 3 * 1024 * 1024);
@@ -448,13 +450,15 @@ test("Vercel entry point connects to MongoDB and serves API routes", async () =>
         ...payload(),
         fileIds: [uploaded.body[0]._id],
         requestKey: randomUUID(),
+        paymentMethod: "gcash",
       })
       .expect(201);
     await request(entry)
       .get(`/api/orders/${booked.body._id}/files/${uploaded.body[0]._id}`)
       .set(auth(shopToken))
-      .expect(200);
+      .expect(409);
   } finally {
+    await Shop.updateOne({ _id: shop._id }, { $unset: { acceptsGcash: 1, gcashRecipient: 1, gcashQr: 1 } });
     for (const [name, value] of Object.entries(original)) {
       if (value === undefined) delete process.env[name];
       else process.env[name] = value;

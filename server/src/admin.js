@@ -3,11 +3,13 @@ import { Shop, User } from "./models.js";
 import { coordinatesSchema } from "./shop-location.js";
 import { installCommissionAdmin } from "./commissions.js";
 import { installCashReviewAdmin } from "./cash-confirmations.js";
-import { sendOwnerIdPhoto } from "./shop-photos.js";
+import { installGcashAdmin } from "./gcash-payments.js";
+import { sendGcashQr, sendOwnerIdPhoto } from "./shop-photos.js";
 const fail = (status, message) => Object.assign(new Error(message), { status });
 export const safeRegistration = (shop) =>
   shop && {
     ...shop.toObject(),
+    gcashQr: shop.gcashQr ? { _id: shop.gcashQr.id } : undefined,
     ownerIdPhotos: shop.ownerIdPhotos?.map((photo) => ({ _id: photo.id, side: photo.side })),
     photos: shop.photos.map((photo) => ({ _id: photo.id })),
     documents: shop.documents.map((d) => ({
@@ -16,7 +18,7 @@ export const safeRegistration = (shop) =>
       size: d.size,
     })),
   };
-export function installAdmin(app, { auth, fileStorage }) {
+export function installAdmin(app, { auth, fileStorage, allowLegacyCashBookings }) {
   const admin = async (req, res, next) => {
     if (
       !req.user.account ||
@@ -28,9 +30,10 @@ export function installAdmin(app, { auth, fileStorage }) {
   app.use("/api/admin", auth, admin);
   installCommissionAdmin(app);
   installCashReviewAdmin(app);
+  installGcashAdmin(app);
   const registration = async (req, res, next) => {
     if (!/^[a-f\d]{24}$/i.test(req.params.id)) throw fail(400, "Invalid shop.");
-    req.shop = await Shop.findOne({ _id: req.params.id, deletedAt: null }).select("+ownerIdPhotos");
+    req.shop = await Shop.findOne({ _id: req.params.id, deletedAt: null }).select("+ownerIdPhotos +gcashRecipient +gcashQr");
     if (!req.shop) throw fail(404, "Shop not found.");
     next();
   };
@@ -155,6 +158,11 @@ export function installAdmin(app, { auth, fileStorage }) {
     },
   );
   app.get(
+    "/api/admin/shops/:id/gcash-qr/:photoId",
+    registration,
+    (req, res) => sendGcashQr(res, fileStorage, req.shop.gcashQr?.id === req.params.photoId ? req.shop.gcashQr : null),
+  );
+  app.get(
     "/api/admin/shops/:id/owner-id/:side/:photoId",
     registration,
     (req, res) => sendOwnerIdPhoto(req, res, fileStorage),
@@ -191,6 +199,8 @@ export function installAdmin(app, { auth, fileStorage }) {
     )
       throw fail(400, "Choose a decision and provide a reason for rejection.");
     const { decision, reason, submissionVersion } = parsed.data;
+    if (decision === "approved" && !allowLegacyCashBookings && (!req.shop.acceptsGcash || !req.shop.gcashQr?.path))
+      throw fail(400, "GCash details are required. Ask the shop to update its registration.");
     if (
       decision === "approved" &&
       !coordinatesSchema.safeParse(
@@ -236,7 +246,7 @@ export function installAdmin(app, { auth, fileStorage }) {
         },
       },
       { new: true },
-    ).select("+ownerIdPhotos");
+    ).select("+ownerIdPhotos +gcashRecipient +gcashQr");
     if (!updated)
       throw fail(409, "Registration changed. Refresh before reviewing again.");
     res.json(safeRegistration(updated));

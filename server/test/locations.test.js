@@ -16,6 +16,7 @@ before(async () => {
   mongo = await MongoMemoryServer.create();
   await mongoose.connect(mongo.getUri());
   app = createApp({
+    allowLegacyCashBookings: true,
     secret: "location-tests-secret-at-least-32-characters",
     uploadDir: "unused",
   });
