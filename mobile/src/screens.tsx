@@ -89,6 +89,7 @@ function Frame({
   footer,
   bookingStep,
   scrollRef,
+  fill = false,
   children,
 }: {
   title: string;
@@ -100,6 +101,7 @@ function Frame({
   footer?: React.ReactNode;
   bookingStep?: React.ComponentProps<typeof BookingProgress>["current"];
   scrollRef?: React.RefObject<ScrollView | null>;
+  fill?: boolean;
   children: React.ReactNode;
 }) {
   const s = useStyles();
@@ -107,6 +109,8 @@ function Frame({
   const app = useApp();
   const { height } = useWindowDimensions();
   const sticky = !!footer && height >= 520;
+  const Content = fill ? View : ScrollView;
+  const padding = { paddingHorizontal: fill ? 12 : 20, paddingTop: fill ? 8 : 16, gap: fill ? 10 : 18, paddingBottom: fill ? 10 : sticky ? 18 : 28 };
   const errorNotice = app.error ? (
     <View accessibilityRole="alert" style={[s.error, { alignItems: "center" }]}>
       <Text style={{ flex: 1, color: colors.error }}>{app.error}</Text>
@@ -126,27 +130,20 @@ function Frame({
       edges={tab ? ["top", "left", "right"] : undefined}
     >
       <KeyboardAvoidingView
-        style={s.app}
+        style={[s.app, fill && { maxWidth: 920, minHeight: 0 }]}
         behavior={Platform.OS === "ios" ? "padding" : undefined}
       >
-        <ScrollView
-          ref={scrollRef}
-          style={{ flex: 1 }}
-          keyboardShouldPersistTaps="handled"
-          refreshControl={
+        <Content
+          style={[{ flex: 1, minHeight: 0 }, fill && padding]}
+          {...(!fill && { ref: scrollRef, keyboardShouldPersistTaps: "handled" as const,
+          refreshControl:
             <RefreshControl
               refreshing={app.loading}
               onRefresh={() => {
                 void app.refresh(true);
               }}
-            />
-          }
-          contentContainerStyle={{
-            paddingHorizontal: 20,
-            paddingTop: 16,
-            gap: 18,
-            paddingBottom: sticky ? 18 : 28,
-          }}
+            />,
+          contentContainerStyle: padding })}
         >
           <View style={s.masthead}>
             {back ? (
@@ -175,14 +172,14 @@ function Frame({
               )}
             </View>
           </View>
-          <View style={{ gap: 6 }}>
+          {!!title && <View style={{ gap: 6 }}>
             <Text accessibilityRole="header" style={s.heading}>
               {title}
             </Text>
             {subtitle && (
               <Text style={[s.body, { color: colors.muted }]}>{subtitle}</Text>
             )}
-          </View>
+          </View>}
           {bookingStep && <BookingProgress current={bookingStep} />}
           {!footer && errorNotice}
           {app.refreshError ? (
@@ -209,7 +206,7 @@ function Frame({
               {footer}
             </View>
           )}
-        </ScrollView>
+        </Content>
         {sticky && (
           <View style={s.actionFooter}>
             {errorNotice}
@@ -682,6 +679,12 @@ function ShopDetails({ id, from }: { id: string; from?: string }) {
                   onPress={startBooking}
                 />
               </View>
+              {sameShop && hasFiles && <View style={{ flex: 1 }}>
+                <Button secondary title="Submit new order" onPress={() => {
+                  app.startNewOrder(shop);
+                  router.push("/upload");
+                }} />
+              </View>}
             </View>
           ) : (
             <>
@@ -1961,10 +1964,10 @@ function AccountRoute() {
       return <Profile />;
     case "messages":
     case "conversation":
-      return <Frame title="Messages" tab="Messages"
-        back={screen === "conversation" ? "/messages" : undefined} backLabel="Inbox">
+      return <Frame title={params.peer ? "" : "Messages"} tab="Messages" fill>
         <Messages peer={typeof params.peer === "string" ? params.peer : undefined}
-          open={(peer) => router.push({ pathname: "/conversation", params: { peer } })} />
+          open={(peer) => router.push({ pathname: "/conversation", params: { peer } })}
+          back={() => router.dismissTo("/messages")} />
       </Frame>;
     case "workspace":
       return app.user.accountType === "owner" ? (

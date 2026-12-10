@@ -10,7 +10,10 @@ const messageSchema = new Schema({
   body: { type: String, required: true },
   requestKey: { type: String, required: true },
   createdAt: { type: Date, default: Date.now },
+  readAt: Date,
 });
+messageSchema.index({ customer: 1, sender: 1, readAt: 1 });
+messageSchema.index({ shop: 1, sender: 1, readAt: 1 });
 messageSchema.index({ customer: 1, createdAt: -1, _id: -1 });
 messageSchema.index({ shop: 1, createdAt: -1, _id: -1 });
 messageSchema.index({ shop: 1, customer: 1, createdAt: -1, _id: -1 });
@@ -20,6 +23,12 @@ messageSchema.index(
 );
 const Message = model("Message", messageSchema);
 const latest = { createdAt: -1, _id: -1 };
+const throughMessage = (message) => ({
+  $or: [
+    { createdAt: { $lt: message.createdAt } },
+    { createdAt: message.createdAt, _id: { $lte: message._id } },
+  ],
+});
 const fail = (status, message) => Object.assign(new Error(message), { status });
 const messageInput = z
   .object({
@@ -62,6 +71,10 @@ export function installMessages(app, auth) {
       Peer: User,
     },
   ]) {
+    const incoming = {
+      sender: side === "shop" ? "customer" : "shop",
+      readAt: { $type: "null" },
+    };
     async function conversation(req) {
       const member = await membership(req, side);
       if (!Types.ObjectId.isValid(req.params.peer))
@@ -90,6 +103,12 @@ export function installMessages(app, auth) {
       }
       return { pair, peer };
     }
+
+    app.get(`${root}/unread`, auth, async (req, res) => {
+      const member = await membership(req, side);
+      const unread = Boolean(await Message.exists({ ...member, ...incoming }));
+      res.set("Cache-Control", "private, no-store").json({ unread });
+    });
 
     app.get(root, auth, async (req, res) => {
       const member = await membership(req, side);
@@ -137,11 +156,45 @@ export function installMessages(app, auth) {
         };
       }
       const messages = await Message.find(filter).sort(latest).limit(51).lean();
+      const newest = messages[0];
+      const unreadThrough =
+        req.query.before === undefined &&
+        newest &&
+        (await Message.exists({
+          ...pair,
+          ...incoming,
+          ...throughMessage(newest),
+        }))
+          ? newest._id
+          : undefined;
       res.set("Cache-Control", "private, no-store").json({
         name: peer.name || (side === "shop" ? "Customer" : "Shop"),
         messages: messages.slice(0, 50).reverse().map(publicMessage),
         hasMore: messages.length > 50,
+        unreadThrough,
+        lastReadSentId: messages.slice(0, 50).find((message) => message.sender === side && message.readAt)?._id,
       });
+    });
+
+    app.post(`${root}/:peer/read`, auth, async (req, res) => {
+      const parsed = z
+        .object({ through: z.string().regex(/^[a-f\d]{24}$/i) })
+        .strict()
+        .safeParse(req.body);
+      if (!parsed.success) throw fail(400, "Invalid message ID.");
+      const { pair } = await conversation(req);
+      const message = await Message.findOne({
+        ...pair,
+        _id: parsed.data.through,
+      })
+        .select("createdAt")
+        .lean();
+      if (!message) throw fail(404, "Message not found.");
+      await Message.updateMany(
+        { ...pair, ...incoming, ...throughMessage(message) },
+        { $set: { readAt: new Date() } },
+      );
+      res.json({ ok: true });
     });
 
     app.post(`${root}/:peer`, auth, async (req, res) => {
@@ -155,7 +208,7 @@ export function installMessages(app, auth) {
       try {
         message = await Message.findOneAndUpdate(
           key,
-          { $setOnInsert: { body } },
+          { $setOnInsert: { body, readAt: null } },
           { upsert: true, new: true },
         );
       } catch (error) {

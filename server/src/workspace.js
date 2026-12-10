@@ -185,6 +185,21 @@ export function installWorkspace(
       res.json(safe(updated));
     },
   );
+  app.patch("/api/workspace/bookings", auth, owner, registered, approved, editable, async (req, res) => {
+    const parsed = z.object({ open: z.boolean(), expectedVersion: z.number().int().nonnegative() }).strict().safeParse(req.body);
+    if (!parsed.success) throw fail(400, "Choose whether to accept bookings.");
+    const { open, expectedVersion } = parsed.data;
+    const updated = await Shop.findOneAndUpdate({
+      _id: req.shop.id,
+      owner: req.user.id,
+      registrationStatus: "approved",
+      deletedAt: null,
+      ...(expectedVersion === 0 ? { $or: [{ __v: 0 }, { __v: { $exists: false } }] } : { __v: expectedVersion }),
+      ...(open && !allowLegacyCashBookings ? { acceptsGcash: true, "gcashQr.path": { $exists: true } } : {}),
+    }, { $set: { open }, $inc: { __v: 1 } }, { new: true }).select("+ownerIdPhotos +gcashRecipient +gcashQr");
+    if (!updated) throw fail(409, "Check your shop’s GCash setup and booking status before trying again.");
+    res.json(safe(updated));
+  });
   app.patch("/api/workspace/gcash", auth, owner, registered, approved, editable, async (req, res) => {
     const parsed = z.object({
       recipient: gcashRecipientSchema.nullable(),

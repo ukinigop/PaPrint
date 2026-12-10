@@ -1967,6 +1967,18 @@ test("shop gallery uses approved public JPEGs and keeps owner IDs private", asyn
   assert.deepEqual(removed.photos, [second]);
   await request(media).get(`${path}/${cover._id}`).expect(404);
   await request(media).get(`${path}/${second._id}`).expect(200);
+  const admin = await login("reviewer@example.test", "Strong-password-123");
+  const editor = `/api/admin/shops/${added._id}/photos`;
+  await request(media).post(editor).set(auth(owner)).attach("files", input, "storefront.jpg").expect(403);
+  const managed = (await request(media).post(editor).set(auth(admin)).attach("files", input, "storefront.jpg").expect(201)).body;
+  const adminPhoto = managed.photos[1];
+  assert.deepEqual(Object.keys(adminPhoto), ["_id"]);
+  await request(media).get(`${editor}/${adminPhoto._id}`).set(auth(owner)).expect(403);
+  await request(media).get(`${editor}/${adminPhoto._id}`).set(auth(admin)).expect(200).expect("Cache-Control", "private, no-store");
+  await request(media).get(`${path}/${adminPhoto._id}`).expect(200);
+  const deleted = (await request(media).delete(`${editor}/${second._id}`).set(auth(admin)).expect(200)).body;
+  assert.deepEqual(deleted.photos, [adminPhoto]);
+  await request(media).get(`${path}/${second._id}`).expect(404);
 });
 
 test("a nearly 25 MB PDF can resume across API instances and streams unchanged to its print shop", async () => {

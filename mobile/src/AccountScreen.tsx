@@ -378,7 +378,7 @@ export function AccountScreen({
                   {signup
                     ? "Register a shop"
                     : staff
-                      ? "Shop and admin sign-in"
+                      ? "Shop owner sign-in"
                       : "Sign in"}
                 </Text>
                 <Text style={[s.body, { color: colors.muted }]}>
@@ -411,7 +411,7 @@ export function AccountScreen({
                     }}
                   >
                     <SignInOption
-                      label="Shop owner or admin sign-in"
+                      label="Shop owner sign-in"
                       onPress={() =>
                         router.push({
                           pathname: "/login",

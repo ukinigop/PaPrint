@@ -14,6 +14,7 @@ import * as api from "./api";
 import type { Account, Order, Shop } from "./types";
 import { latestWorkspace } from "./ownerForm";
 import { tabDraftCache } from "./draftCache";
+import { useUnreadMessages } from "./useUnreadMessages";
 import {
   draftForShop,
   emptyDraft,
@@ -286,6 +287,10 @@ function useAppState() {
       ),
     );
   }
+  function startNewOrder(shop: Shop) {
+    const requestKey = Crypto.randomUUID();
+    setDraft(draftForShop(emptyDraft(), shop, user?.defaultPaper || "A4", requestKey, false));
+  }
   async function updateProfile(data: Partial<Account>) {
     const current = api.captureSession();
     const previousSaved = userRef.current?.savedShops || [];
@@ -400,6 +405,8 @@ function useAppState() {
   }
   const bookingCurrent = api.captureSession();
   const bookingAccount = user?.id;
+  const messages = useUnreadMessages(user && user.accountType !== "admin" && !user.needsProfile ? user.id : undefined,
+    user?.accountType === "owner" && workspace?.registrationStatus === "approved");
   return {
     user,
     setUser,
@@ -427,6 +434,7 @@ function useAppState() {
     draft,
     setDraft: scopedSetter(setDraft),
     begin,
+    startNewOrder,
     completeBooking: (order: Order, key: string) => {
       if (bookingCurrent() && userRef.current?.id === bookingAccount)
         completeBooking(order, key);
@@ -435,6 +443,7 @@ function useAppState() {
     updateProfile,
     toggleBookmark,
     notificationMessage,
+    ...messages,
     enableNotifications,
   };
 }

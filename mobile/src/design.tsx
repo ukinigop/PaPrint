@@ -179,11 +179,13 @@ export function Segments<T extends string>({
   value,
   onChange,
   disabled = false,
+  accessory,
 }: {
   values: readonly T[];
   value: T;
   onChange: (v: T) => void;
   disabled?: boolean;
+  accessory?: (value: T) => React.ReactNode;
 }) {
   const { colors } = useAppearance();
   return (
@@ -192,6 +194,7 @@ export function Segments<T extends string>({
         <Pressable
           key={v}
           accessibilityRole="radio"
+          accessibilityLabel={v}
           accessibilityState={{ checked: v === value }}
           aria-checked={v === value}
           aria-disabled={disabled}
@@ -200,6 +203,9 @@ export function Segments<T extends string>({
           style={{
             minHeight: 44,
             justifyContent: "center",
+            flexDirection: "row",
+            alignItems: "center",
+            gap: 6,
             paddingHorizontal: 14,
             paddingVertical: 8,
             borderRadius: 22,
@@ -208,6 +214,7 @@ export function Segments<T extends string>({
             backgroundColor: v === value ? colors.primary : colors.surface,
           }}
         >
+          {accessory?.(v)}
           <Text
             style={{
               fontSize: 13,

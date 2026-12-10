@@ -27,6 +27,8 @@ import { PaymentReviews } from "./CashDisputes";
 import { OwnerIdPhoto, PrivatePhoto } from "./OwnerIdPhoto";
 import { ownerIdSides } from "./ownerForm";
 import { shopMapUrl, shopHours } from "./shopDiscovery";
+import { ShopPhotosPanel } from "./ShopPhotosPanel";
+import { pickPhoto } from "./pickPhoto";
 import { hasColorRange, moneyRange } from "./PrintQuote";
 
 const filters = ["submitted", "approved", "rejected", "draft"] as const;
@@ -171,6 +173,32 @@ function Registrations({
       if (!current()) return;
       if ((e as { status?: number }).status === 409) await load();
       setError(e instanceof Error ? e.message : "Couldn’t save this decision.");
+    } finally {
+      lock.current = false;
+      setAction("");
+    }
+  }
+
+  async function editPhotos(photoId?: string) {
+    if (lock.current || !selected) return;
+    lock.current = true;
+    setAction(photoId ?? "shop-photo");
+    setError("");
+    const current = api.captureSession();
+    const route = `/admin/shops/${selected._id}/photos`;
+    try {
+      let updated: Shop;
+      if (photoId) updated = await api.request<Shop>(`${route}/${photoId}`, { method: "DELETE" });
+      else {
+        const asset = await pickPhoto();
+        if (!asset || !current()) return;
+        updated = await api.uploadFiles<Shop>([asset], route);
+      }
+      if (!current()) return;
+      setSelected((previous) => previous?._id === updated._id ? updated : previous);
+      setShops((previous) => previous.map((shop) => shop._id === updated._id ? updated : shop));
+    } catch (error) {
+      if (current()) setError(error instanceof Error ? error.message : "Couldn’t update shop photos.");
     } finally {
       lock.current = false;
       setAction("");
@@ -407,6 +435,8 @@ function Registrations({
                 })}
                 {!selected.ownerIdPhotos?.length && <Text style={s.small}>No owner ID photos on file.</Text>}
                 <View style={s.rule} />
+                <ShopPhotosPanel key={selected._id} shop={selected} admin pending={action || null}
+                  onAdd={() => void editPhotos()} onRemove={(photoId) => void editPhotos(photoId)} />
                 <Text style={s.cardTitle}>GCash payment details</Text>
                 <Pair label="Business name" value={selected.gcashRecipient?.name ?? "Missing"} />
                 <Pair label="Mobile number" value={selected.gcashRecipient?.mobile ?? "Missing"} />

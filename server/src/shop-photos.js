@@ -143,27 +143,13 @@ export function installWorkspacePhotos(
     },
   );
 
-  app.post(
-    "/api/workspace/photos",
-    ...access,
-    editable,
-    approved,
-    uploadPhoto,
-    async (req, res) => {
-      if (req.shop.photos.length >= maxPhotos)
-        throw fail(409, "This shop can have up to 5 photos.");
-      const bytes = await normalizePhoto(req.file, 1440);
-      const path = await fileStorage.put(bytes, imageType);
-      try {
-        req.shop.photos.push({ path });
-        await req.shop.save();
-      } catch (error) {
-        await removeStoredPhoto(fileStorage, path);
-        throw error;
-      }
-      res.status(201).json(safe(req.shop));
-    },
-  );
+  installShopPhotoEditor(app, {
+    root: "/api/workspace/photos",
+    access: [...access, editable, approved],
+    safe,
+    fileStorage,
+    approvedOnly: true,
+  });
 
   app.get("/api/workspace/gcash-qr/:photoId", ...access, (req, res) =>
     sendGcashQr(
@@ -217,24 +203,75 @@ export function installWorkspacePhotos(
       res.status(201).json(safe(shop));
     },
   );
+}
 
-  app.delete(
-    "/api/workspace/photos/:photoId",
-    ...access,
-    editable,
-    approved,
-    async (req, res) => {
-      if (!idPattern.test(req.params.photoId))
-        throw fail(400, "Invalid shop photo.");
-      const photo = req.shop.photos.id(req.params.photoId);
-      if (!photo) throw fail(404, "Shop photo not found.");
-      const path = photo.path;
-      photo.deleteOne();
-      await req.shop.save();
+export function installShopPhotoEditor(
+  app,
+  { root, access, safe, fileStorage, approvedOnly = false },
+) {
+  const scope = (req) => ({
+    _id: req.shop.id,
+    deletedAt: null,
+    ...(approvedOnly
+      ? { owner: req.user.id, registrationStatus: "approved" }
+      : {}),
+  });
+  const update = (filter, changes) =>
+    Shop.findOneAndUpdate(
+      filter,
+      { ...changes, $inc: { __v: 1 } },
+      { new: true },
+    ).select("+ownerIdPhotos +photos.path +gcashRecipient +gcashQr");
+  const findPhoto = (req) => {
+    if (!idPattern.test(req.params.photoId))
+      throw fail(400, "Invalid shop photo.");
+    const photo = req.shop.photos.id(req.params.photoId);
+    if (!photo) throw fail(404, "Shop photo not found.");
+    return photo;
+  };
+
+  app.post(root, ...access, uploadPhoto, async (req, res) => {
+    if (req.shop.photos.length >= maxPhotos)
+      throw fail(409, "This shop can have up to 5 photos.");
+    const bytes = await normalizePhoto(req.file, 1440);
+    const path = await fileStorage.put(bytes, imageType);
+    let shop;
+    try {
+      shop = await update(
+        {
+          ...scope(req),
+          $expr: { $lt: [{ $size: { $ifNull: ["$photos", []] } }, maxPhotos] },
+        },
+        { $push: { photos: { path } } },
+      );
+      if (!shop)
+        throw fail(409, "This shop is unavailable or already has 5 photos.");
+    } catch (error) {
       await removeStoredPhoto(fileStorage, path);
-      res.json(safe(req.shop));
-    },
-  );
+      throw error;
+    }
+    res.status(201).json(safe(shop));
+  });
+
+  app.delete(`${root}/:photoId`, ...access, async (req, res) => {
+    const photo = findPhoto(req);
+    const shop = await update(
+      { ...scope(req), "photos._id": photo._id },
+      { $pull: { photos: { _id: photo._id } } },
+    );
+    if (!shop) throw fail(404, "Shop photo not found.");
+    await removeStoredPhoto(fileStorage, photo.path);
+    res.json(safe(shop));
+  });
+
+  if (!approvedOnly)
+    app.get(`${root}/:photoId`, ...access, async (req, res) => {
+      const photo = findPhoto(req);
+      res
+        .type(imageType)
+        .set("Cache-Control", "private, no-store")
+        .send(await fileStorage.read(photo.path));
+    });
 }
 
 export function installPublicShopPhotos(app, fileStorage) {

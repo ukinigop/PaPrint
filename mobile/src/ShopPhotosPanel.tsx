@@ -1,7 +1,7 @@
 import React, { useState } from "react";
 import { View } from "react-native";
 import { Image } from "expo-image";
-import { shopPhotoUrl } from "./api";
+import { privateImageSource, shopPhotoUrl } from "./api";
 import { Card } from "./design";
 import { MotionButton as Button } from "./motion";
 import { ShopCard } from "./ShopCard";
@@ -14,11 +14,13 @@ export function ShopPhotosPanel({
   pending,
   onAdd,
   onRemove,
+  admin = false,
 }: {
   shop: Shop;
   pending: string | null;
   onAdd: () => void;
   onRemove: (photoId: string) => void;
+  admin?: boolean;
 }) {
   const s = useStyles();
   const [showPreview, setShowPreview] = useState(false);
@@ -35,7 +37,8 @@ export function ShopPhotosPanel({
           {photos.map((photo, index) => (
             <View key={photo._id} style={{ width: 136, gap: 6 }}>
               <Image
-                source={shopPhotoUrl(shop._id, photo._id)}
+                source={admin ? privateImageSource(`/admin/shops/${shop._id}/photos/${photo._id}`) : shopPhotoUrl(shop._id, photo._id)}
+                cachePolicy={admin ? "none" : undefined}
                 contentFit="cover"
                 accessibilityLabel={`Shop photo ${index + 1}`}
                 style={{ width: "100%", height: 94, borderRadius: 8 }}
@@ -61,13 +64,13 @@ export function ShopPhotosPanel({
           loading={pending === "shop-photo"}
           onPress={onAdd}
         />
-        <Button
+        {(!admin || shop.registrationStatus === "approved") && <Button
           title={
             showPreview ? "Close customer preview" : "Preview customer card"
           }
           secondary
           onPress={() => setShowPreview((shown) => !shown)}
-        />
+        />}
       </View>
       {showPreview && (
         <View style={{ gap: 8, width: "100%", maxWidth: 432 }}>

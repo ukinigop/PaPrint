@@ -3,7 +3,7 @@ import { Pressable, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { router, usePathname } from "expo-router";
 import { Image } from "expo-image";
-import Feather from "@expo/vector-icons/Feather";
+import { MessageIcon } from "./Messages";
 import Animated, { cubicBezier } from "react-native-reanimated";
 import { Text } from "./ui";
 import { useStyles } from "./styles";
@@ -96,10 +96,12 @@ function TabIcon({
   tab,
   selected,
   event,
+  unread,
 }: {
   tab: CustomerTab;
   selected: boolean;
   event: number;
+  unread: boolean;
 }) {
   const { colors } = useAppearance();
   const color = selected ? colors.primary : colors.muted;
@@ -118,7 +120,7 @@ function TabIcon({
         animationIterationCount: 1,
       }}
     >
-      {tab === "Messages" ? <Feather name="message-circle" size={iconSize} color={color} /> : <>
+      {tab === "Messages" ? <MessageIcon size={iconSize} color={color} unread={unread} /> : <>
       <Image
         source={artwork[tab][0]}
         tintColor={color}
@@ -155,7 +157,7 @@ function TabIcon({
 export function CustomerTabBar() {
   const s = useStyles();
   const { colors } = useAppearance();
-  const { user } = useApp();
+  const { user, unreadMessages } = useApp();
   const pathname = usePathname();
   const selected = tabForPath(pathname);
   const quiet = useQuietMotion();
@@ -184,6 +186,7 @@ export function CustomerTabBar() {
             key={tab}
             accessibilityRole="tab"
             accessibilityLabel={tab}
+            accessibilityHint={tab === "Messages" && unreadMessages.customer ? "Unread messages" : undefined}
             accessibilityState={{ selected: selected === tab }}
             aria-selected={selected === tab}
             style={{ flex: 1 }}
@@ -223,6 +226,7 @@ export function CustomerTabBar() {
                 tab={tab}
                 selected={selected === tab}
                 event={motion.events[tab]}
+                unread={unreadMessages.customer}
               />
               <Text
                 style={[

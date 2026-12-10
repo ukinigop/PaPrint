@@ -102,6 +102,32 @@ test("participants can privately message before booking, with safe retry and no 
   assert.equal(first.body._id, retry.body._id);
   assert.equal(first.body.body, input.body.trim());
   assert.equal(first.body.sender, "customer");
+  await request(app)
+    .get("/api/messages/unread")
+    .set(auth(customer))
+    .expect(200, { unread: false });
+  await request(app)
+    .get("/api/workspace/messages/unread")
+    .set(auth(owner))
+    .expect(200, { unread: true });
+  await request(app)
+    .get("/api/workspace/messages/unread")
+    .set(auth(otherOwner))
+    .expect(200, { unread: false });
+  await request(app)
+    .post(`${workspaceThread}/read`)
+    .set(auth(otherOwner))
+    .send({ through: first.body._id })
+    .expect(404);
+  await request(app)
+    .post(`${workspaceThread}/read`)
+    .set(auth(owner))
+    .send({ through: first.body._id })
+    .expect(200);
+  await request(app)
+    .get("/api/workspace/messages/unread")
+    .set(auth(owner))
+    .expect(200, { unread: false });
   await request(app).get(workspaceThread).set(auth(otherOwner)).expect(404);
   await request(app).get(workspaceThread).set(auth(customer)).expect(403);
   await request(app)
@@ -124,6 +150,37 @@ test("participants can privately message before booking, with safe retry and no 
       .expect(201)
   ).body;
   assert.equal(reply.sender, "shop");
+  await request(app)
+    .get("/api/messages/unread")
+    .set(auth(customer))
+    .expect(200, { unread: true });
+  await request(app)
+    .post(`${thread}/read`)
+    .set(auth(stranger))
+    .send({ through: reply._id })
+    .expect(404);
+  const threadView = (
+    await request(app).get(thread).set(auth(customer)).expect(200)
+  ).body;
+  assert.equal(threadView.unreadThrough, reply._id);
+  await request(app)
+    .post(`${thread}/read`)
+    .set(auth(customer))
+    .send({ through: first.body._id })
+    .expect(200);
+  await request(app)
+    .get("/api/messages/unread")
+    .set(auth(customer))
+    .expect(200, { unread: true });
+  await request(app)
+    .post(`${thread}/read`)
+    .set(auth(customer))
+    .send({ through: reply._id })
+    .expect(200);
+  await request(app)
+    .get("/api/messages/unread")
+    .set(auth(customer))
+    .expect(200, { unread: false });
   assert.deepEqual(
     (await request(app).get(thread).set(auth(customer)).expect(200)).body
       .messages,
@@ -171,6 +228,26 @@ test("participants can privately message before booking, with safe retry and no 
     .get(`/api/messages/${otherShop.id}`)
     .set(auth(otherOwner))
     .expect(409);
+});
+
+test("the bookings switch pauses new requests and preserves operating settings", async () => {
+  const current = (
+    await request(app).get("/api/workspace").set(auth(owner)).expect(200)
+  ).body;
+  const toggle = (open, expectedVersion, account = owner) =>
+    request(app)
+      .patch("/api/workspace/bookings")
+      .set(auth(account))
+      .send({ open, expectedVersion });
+  await toggle(true, 0, otherOwner).expect(409);
+  await toggle(false, current.__v, customer).expect(403);
+  const closed = (await toggle(false, current.__v).expect(200)).body;
+  assert.equal(closed.open, false);
+  assert.equal(closed.colorRate, current.colorRate);
+  assert.equal(closed.hours, current.hours);
+  await toggle(true, current.__v).expect(409);
+  const opened = (await toggle(true, closed.__v).expect(200)).body;
+  assert.equal(opened.open, true);
 });
 
 test("an assigned shop can review the request before quoting and can print after verifying the quoted payment", async () => {

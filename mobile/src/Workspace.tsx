@@ -20,8 +20,7 @@ import {
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { router, useLocalSearchParams } from "expo-router";
-import * as DocumentPicker from "expo-document-picker";
-import * as ImagePicker from "expo-image-picker";
+import { pickPhoto } from "./pickPhoto";
 import { useApp } from "./state";
 import { mobileNumberMessage, validEmail, validPhone } from "./accountValidation";
 import { Text } from "./ui";
@@ -41,7 +40,7 @@ import {
 import { MotionButton as Button, MotionReveal, SuccessNotice } from "./motion";
 import { AccountLoading } from "./AccountScreen";
 import { PickupConfirmation } from "./PickupConfirmation";
-import { Messages } from "./Messages";
+import { MessageIcon, Messages } from "./Messages";
 import { ColorRateFields, colorRates, hasColorRange, moneyRange, orderTotal, ShopPrintQuote } from "./PrintQuote";
 import { PdfFilePreview } from "./PdfFilePreview";
 import * as api from "./api";
@@ -286,22 +285,8 @@ export function Workspace({
   }
   async function uploadPhoto(route: string) {
     const current = api.captureSession();
-    const result = Platform.OS === "web"
-      ? await DocumentPicker.getDocumentAsync({ type: ["image/jpeg", "image/png", "image/webp"] })
-      : await ImagePicker.launchImageLibraryAsync({
-          mediaTypes: ["images"],
-          quality: 0.85,
-          preferredAssetRepresentationMode: ImagePicker.UIImagePickerPreferredAssetRepresentationMode.Compatible,
-        });
-    if (result.canceled || !current()) return;
-    const selected = result.assets[0];
-    const asset = "name" in selected ? selected : {
-      uri: selected.uri,
-      name: selected.fileName || "photo.jpg",
-      size: selected.fileSize,
-    };
-    if ((asset.size || 0) > 3 * 1024 * 1024)
-      throw new Error("Choose a photo up to 3 MB.");
+    const asset = await pickPhoto();
+    if (!asset || !current()) return;
     app.setWorkspace(await api.uploadFiles<Shop>([asset], route));
   }
   async function advance(o: Order, status: string) {
@@ -373,6 +358,26 @@ export function Workspace({
       }
     });
   }
+  function toggleBookings(open: boolean) {
+    if (!shop) return;
+    void run("bookings", async () => {
+      const version = shop.__v ?? 0;
+      try {
+        const next = await api.request<Shop>("/workspace/bookings", {
+          method: "PATCH", body: JSON.stringify({ open, expectedVersion: version }),
+        });
+        setForm((previous) => previous.version === version && !previous.conflict ? {
+          ...previous, version: next.__v ?? version, baseline: { ...previous.baseline, open }, values: { ...previous.values, open },
+        } : previous);
+        app.setWorkspace(next);
+      } finally {
+        await app.refresh(true, true);
+      }
+    });
+  }
+  const chat = view === "Messages";
+  const Main = chat ? View : ScrollView;
+  const content = { padding: chat ? (wide ? 24 : 10) : wide ? 32 : 16, gap: chat ? 10 : 18 };
   if (!app.workspaceReady) {
     if (!app.refreshError) return <AccountLoading />;
     return (
@@ -417,6 +422,7 @@ export function Workspace({
                 key={v}
                 accessibilityRole="button"
                 accessibilityLabel={navLabel(v)}
+                accessibilityHint={v === "Messages" && app.unreadMessages.shop ? "Unread messages" : undefined}
                 onPress={() => {
                   if (id || peer || activeNav !== v) go(v);
                 }}
@@ -432,11 +438,12 @@ export function Workspace({
                   gap: 10,
                 }}
               >
-                <Feather
+                {v === "Messages" ? <MessageIcon size={17} unread={app.unreadMessages.shop}
+                  color={activeNav === v ? colors.primary : colors.featureMuted} /> : <Feather
                   name={viewIcons[v]}
                   size={17}
                   color={activeNav === v ? colors.primary : colors.featureMuted}
-                />
+                />}
                 <Text
                   style={{
                     color: activeNav === v ? colors.primary : colors.featureInk,
@@ -497,6 +504,8 @@ export function Workspace({
             <Segments
               values={availableViews.map(navLabel)}
               value={navLabel(activeNav)}
+              accessory={(value) => value === "Messages" ? <MessageIcon size={15} unread={app.unreadMessages.shop}
+                color={activeNav === "Messages" ? colors.highlight : colors.primary} /> : null}
               onChange={(next) => {
                 if (id || peer || next !== navLabel(activeNav))
                   go(next === "Registration" ? "Business registration" : next);
@@ -504,16 +513,15 @@ export function Workspace({
             />
           </View>
         )}
-        <ScrollView
-          keyboardShouldPersistTaps="handled"
-          style={{ flex: 1 }}
-          contentContainerStyle={{ padding: wide ? 32 : 16, gap: 18 }}
+        <Main
+          style={[{ flex: 1, minHeight: 0 }, chat && content]}
+          {...(!chat && { keyboardShouldPersistTaps: "handled" as const, contentContainerStyle: content })}
         >
           {!!id && <View style={[s.between, { flexWrap: "wrap" }]}>
             <LinkText onPress={backToQueue}>‹ Back to orders</LinkText>
             {!!order?.customer && <LinkText onPress={() => messageCustomer(order.customer)}>Message customer</LinkText>}
           </View>}
-          <View style={[s.between, { flexWrap: "wrap" }]}>
+          {!(chat && peer) && <View style={[s.between, { flexWrap: "wrap" }]}>
             <View style={{ flex: 1, gap: 4 }}>
               <Text accessibilityRole="header" style={s.heading}>
                 {title}
@@ -523,11 +531,13 @@ export function Workspace({
               )}
             </View>
             {!id && view === "Orders" && approved && (
-              <Pill tone={shop.open && shop.acceptsGcash ? "positive" : "neutral"}>
-                {shop.open && shop.acceptsGcash ? "Open for bookings" : "Closed for bookings"}
-              </Pill>
+              <View style={s.row}>
+                <Text style={s.fieldLabel}>{shop.open && shop.acceptsGcash ? "Open for bookings" : "Closed for bookings"}</Text>
+                <Switch accessibilityLabel="Open for bookings" value={Boolean(shop.open && shop.acceptsGcash)}
+                  disabled={busy || removed || (!shop.open && !shop.acceptsGcash)} onValueChange={toggleBookings} />
+              </View>
             )}
-          </View>
+          </View>}
           {error || app.error ? (
             <Text accessibilityRole="alert" style={s.error}>
               {error || app.error}
@@ -1585,7 +1595,7 @@ export function Workspace({
               />
             </Card>
           )}
-        </ScrollView>
+        </Main>
       </KeyboardAvoidingView>
     </SafeAreaView>
   );
