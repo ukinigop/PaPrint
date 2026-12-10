@@ -1,4 +1,5 @@
 import express from "express";
+import { parseShopHours, withinShopHours } from "../../mobile/src/shopSchedule.mjs";
 import cors from "cors";
 import helmet from "helmet";
 import rateLimit from "express-rate-limit";
@@ -340,6 +341,8 @@ export function createApp({
     const requestedPickupAt = data.requestedPickupAt && new Date(data.requestedPickupAt);
     if ((gcash && !requestedPickupAt) || (requestedPickupAt && !(requestedPickupAt.getTime() > Date.now())))
       throw fail(400, "Choose a pickup date and time in the future.");
+    if (requestedPickupAt && !withinShopHours(parseShopHours(shop.hours), requestedPickupAt.getTime()))
+      throw fail(409, "Choose a pickup time during the shop’s opening hours.");
     if (data.expectedAmount !== undefined && (data.expectedAmount !== amount || data.expectedAmountMax !== amountMax))
       return res.status(409).json({
         message:

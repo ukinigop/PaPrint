@@ -821,6 +821,7 @@ export function Workspace({
                           value={hours}
                           onChangeText={setHours}
                         />
+                        <Text style={s.small}>Pickup follows these hours. Use 8 AM–6 PM for daily hours, or Mon–Fri 8 AM–6 PM; Sat 9 AM–12 PM.</Text>
                         <Field label="GCash business name" value={gcashName} onChangeText={(value) => edit("gcashName", value)} maxLength={100} />
                         <Field label="GCash mobile number" value={gcashMobile} onChangeText={(value) => edit("gcashMobile", value)} keyboardType="phone-pad" maxLength={24} />
                         <Text style={s.small}>Required for bookings. Customers use these details to pay your shop before printing.</Text>
@@ -1491,6 +1492,7 @@ export function Workspace({
                   value={hours}
                   onChangeText={setHours}
                 />
+                <Text style={s.small}>Pickup follows these hours. Use 8 AM–6 PM for daily hours, or Mon–Fri 8 AM–6 PM; Sat 9 AM–12 PM.</Text>
                 <Field
                   label="Contact number"
                   value={contact}

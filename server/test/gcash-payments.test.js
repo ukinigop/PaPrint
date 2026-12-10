@@ -57,6 +57,7 @@ before(async () => {
   ]);
   await User.updateOne({ _id: admin.user.id }, { accountType: "admin" });
   shop = await Shop.create({
+    hours: "24/7",
     name: recipient.name,
     owner: owner.user.id,
     registrationStatus: "approved",
@@ -89,7 +90,7 @@ const booking = (method = "gcash") => ({
   fileIds: [upload._id],
   requestKey: randomUUID(),
   paymentMethod: method,
-  requestedPickupAt: new Date(Date.now() + 60 * 60_000).toISOString(),
+  requestedPickupAt: `${new Date(Date.now() + 2 * 86_400_000).toISOString().slice(0, 10)}T12:00:00+08:00`,
   settings: {
     paper: "A4",
     color: "Black & white",

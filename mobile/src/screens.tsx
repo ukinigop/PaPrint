@@ -14,7 +14,8 @@ import { BookingProgress, CityMark, StudioPrint } from "./Studio";
 import { PdfFilePreview } from "./PdfFilePreview";
 import { pricingSummary } from "./pricingSummary";
 import { canEstimatePickup, fromManilaInput, pickupTimeLabel } from "./pickupEstimate";
-import { PickupDateTime } from "./PickupDateTime";
+import { PickupSlots } from "./PickupSlots";
+import { parseShopHours, withinShopHours } from "./shopSchedule.mjs";
 import React, { useEffect, useRef, useState } from "react";
 import {
   KeyboardAvoidingView,
@@ -1264,9 +1265,11 @@ function Review({ amount, amountMax }: { amount: string; amountMax?: string }) {
   const shop = app.shops.find((item) => item._id === draft.shop?._id) ?? app.draft.shop;
   const gcash = Boolean(shop.acceptsGcash);
   const pickupAt = fromManilaInput(draft.pickupTime ?? "");
-  const pickupValid = Boolean(pickupAt && Date.parse(pickupAt) > now);
+  const schedule = parseShopHours(shop.hours);
+  const pickupValid = Boolean(pickupAt && Date.parse(pickupAt) > now && withinShopHours(schedule, Date.parse(pickupAt)));
   async function submit() {
     if (!pickupAt || Date.parse(pickupAt) <= Date.now()) throw new Error("Choose a pickup date and time in the future.");
+    if (!withinShopHours(schedule, Date.parse(pickupAt))) throw new Error("Choose a pickup time during the shop’s opening hours.");
     const current = api.captureSession();
     let result: Awaited<ReturnType<typeof placeBooking>>;
     try {
@@ -1328,11 +1331,12 @@ function Review({ amount, amountMax }: { amount: string; amountMax?: string }) {
     >
       <Card>
         <Text style={s.cardTitle}>Pickup</Text>
-        <PickupDateTime label="Requested pickup date and time" value={draft.pickupTime ?? ""} disabled={busy}
+        <PickupSlots schedule={schedule} now={now} value={draft.pickupTime ?? ""} disabled={busy}
           onChange={(pickupTime) => app.setDraft((current) => ({ ...current, pickupTime }))} />
+        {pickupAt && pickupValid && <Pair label="Selected pickup" value={pickupTimeLabel(pickupAt)} />}
         <Text style={s.small}>Pickup times use Philippine time. Wait for the shop to mark the order ready before collecting.</Text>
         {!!draft.pickupTime && !pickupValid && <Text accessibilityRole="alert" style={s.error}>
-          Choose a pickup date and time in the future.
+          Choose a future pickup time during the shop’s opening hours.
         </Text>}
       </Card>
       <Card>

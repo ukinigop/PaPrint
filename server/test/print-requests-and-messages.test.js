@@ -49,6 +49,7 @@ before(async () => {
     new URL("./fixtures/gcash-qr.png", import.meta.url),
   );
   shop = await Shop.create({
+    hours: "24/7",
     ...recipient,
     owner: owner.user.id,
     open: true,
@@ -303,6 +304,10 @@ test("an assigned shop can review the request before quoting and can print after
     requestedPickupAt: pickup,
   };
   const order = (await book(input).expect(201)).body;
+  await Shop.updateOne({ _id: shop.id }, { hours: "Sun 8 AM–9 AM" });
+  const noon = `${new Date(Date.now() + 2 * 86_400_000).toISOString().slice(0, 10)}T12:00:00+08:00`;
+  await book({ ...input, requestKey: randomUUID(), requestedPickupAt: noon }).expect(409);
+  await Shop.updateOne({ _id: shop.id }, { hours: "24/7" });
   assert.equal(order.status, "Awaiting quote");
   assert.equal(order.requestedPickupAt, pickup);
   assert.deepEqual(order.printQuote, { amountMin: 10, amountMax: 30 });

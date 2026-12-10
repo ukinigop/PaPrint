@@ -375,7 +375,7 @@ export async function seedShops() {
             `70617072696e74000000000${index + 1}`,
           ),
         },
-        update: { $setOnInsert: shop },
+        update: { $setOnInsert: { ...shop, hours: "8 AM–6 PM" } },
         upsert: true,
       },
     })),

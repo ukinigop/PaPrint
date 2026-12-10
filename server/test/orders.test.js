@@ -434,7 +434,7 @@ test("Vercel entry point connects to MongoDB and serves API routes", async () =>
     const entry = express();
     entry.use(hostedHandler);
     await request(entry).get("/api/health").expect(200, { ok: true });
-    await Shop.updateOne({ _id: shop._id }, { colorRateMax: shop.colorRate + 5, acceptsGcash: true, gcashRecipient: { name: "Test Shop", mobile: "09123456789" }, gcashQr: { path: "test-checkout-qr" } });
+    await Shop.updateOne({ _id: shop._id }, { hours: "24/7", colorRateMax: shop.colorRate + 5, acceptsGcash: true, gcashRecipient: { name: "Test Shop", mobile: "09123456789" }, gcashQr: { path: "test-checkout-qr" } });
     const config = await request(entry).get("/api/config").expect(200);
     assert.equal(config.body.maxUploadBytes, 25 * 1024 * 1024);
     assert.equal(config.body.maxDirectUploadBytes, 3 * 1024 * 1024);
@@ -465,7 +465,7 @@ test("Vercel entry point connects to MongoDB and serves API routes", async () =>
       .set(auth(shopToken))
       .expect(200);
   } finally {
-    await Shop.updateOne({ _id: shop._id }, { $unset: { colorRateMax: 1, acceptsGcash: 1, gcashRecipient: 1, gcashQr: 1 } });
+    await Shop.updateOne({ _id: shop._id }, { $set: { hours: shop.hours }, $unset: { colorRateMax: 1, acceptsGcash: 1, gcashRecipient: 1, gcashQr: 1 } });
     for (const [name, value] of Object.entries(original)) {
       if (value === undefined) delete process.env[name];
       else process.env[name] = value;

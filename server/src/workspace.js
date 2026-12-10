@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { parseShopHours } from "../../mobile/src/shopSchedule.mjs";
 import { Shop, User, Order, Upload } from "./models.js";
 import {
   advanceOrder,
@@ -23,6 +24,7 @@ import { confirmPickup, finalizeDuePickups } from "./pickup-confirmations.js";
 import { printRate } from "./domain.js";
 import { offerPrintQuote } from "./print-quotes.js";
 const fail = (status, message) => Object.assign(new Error(message), { status });
+const hoursMessage = "Enter hours such as 8 AM–6 PM or Mon–Fri 8 AM–6 PM; Sat 9 AM–12 PM.";
 
 const schema = z
   .object({
@@ -32,7 +34,7 @@ const schema = z
     coordinates: coordinatesSchema.optional(),
     contact: philippineMobile,
     email: contactEmail,
-    hours: z.string().trim().min(3).max(80),
+    hours: z.string().trim().min(3).max(240).refine((hours) => parseShopHours(hours)?.some(Boolean)),
     monoRate: z.number().positive().max(1000),
     colorRate: printRate,
     colorRateMax: printRate.nullable().optional(),
@@ -93,6 +95,7 @@ export function installWorkspace(
     const parsed = schema.refine(validColorRange, colorRangeError).safeParse(req.body);
     if (!parsed.success) {
       const field = parsed.error.issues[0].path[0];
+      if (field === "hours") throw fail(400, hoursMessage);
       if (field === "contact") throw fail(400, mobileNumberMessage);
       if (field === "email") throw fail(400, "Enter a valid business email address.");
       if (field === "colorRateMax") throw fail(400, colorRangeError.message);
@@ -154,6 +157,7 @@ export function installWorkspace(
           400,
           parsed.error.issues.some((issue) => issue.path[0] === "contact") ? mobileNumberMessage
             : parsed.error.issues.some((issue) => issue.path[0] === "colorRateMax") ? colorRangeError.message
+              : parsed.error.issues.some((issue) => issue.path[0] === "hours") ? hoursMessage
               : "Enter valid operating hours and printing rates.",
         );
       if (parsed.data.open && !allowLegacyCashBookings && (!req.shop.acceptsGcash || !req.shop.gcashQr?.path))
