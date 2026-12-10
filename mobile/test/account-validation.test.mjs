@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
   passwordRequirements,
-  phoneDigits,
+  validEmail,
   validPhone,
   signupValidation,
 } from "../src/accountValidation.ts";
@@ -45,20 +45,28 @@ test("confirmation is required and must match the current password exactly", () 
   );
 });
 
-test("phone input preserves leading zeroes, strips non-digits and caps at eleven", () => {
-  assert.equal(phoneDigits("09 123-456-789extra012"), "09123456789");
-  assert.equal(phoneDigits("letters"), "");
+test("phone input accepts Philippine mobile formats without silently dropping extra input", () => {
   assert.equal(validPhone("09123456789"), true);
+  assert.equal(validPhone("+63 912 345 6789"), true);
+  assert.equal(validPhone("0912-345-6789"), true);
   for (const value of [
     "",
     "0912345678",
     "091234567890",
     "0912345678x",
-    "+639123456789",
+    "01234567890",
+    "09 123-456-789extra012",
+    "+1 415 555 2671",
   ])
     assert.equal(validPhone(value), false);
   assert.match(
     signupValidation("09123", "valid-password", "valid-password"),
-    /11-digit/,
+    /Philippine mobile number/,
   );
+});
+
+test("email input requires a local part and a complete domain", () => {
+  assert.equal(validEmail(" a.name+print@example.com "), true);
+  for (const value of ["a@", "a@example", "a@.com", "a@example..com", "a@@example.com"])
+    assert.equal(validEmail(value), false);
 });

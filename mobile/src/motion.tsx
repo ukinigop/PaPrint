@@ -56,9 +56,11 @@ export function MotionCardPressable({
 export function MotionReveal({
   children,
   style,
+  enabled = true,
 }: {
   children: React.ReactNode;
   style?: ViewStyle;
+  enabled?: boolean;
 }) {
   const quiet = useQuietMotion();
   return (
@@ -66,7 +68,7 @@ export function MotionReveal({
       style={[
         style,
         {
-          animationName: quiet ? undefined : revealKeyframes,
+          animationName: quiet || !enabled ? undefined : revealKeyframes,
           animationDuration: 140,
           animationTimingFunction: cubicBezier(0.23, 1, 0.32, 1),
           animationIterationCount: 1,

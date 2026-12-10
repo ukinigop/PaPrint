@@ -1,6 +1,8 @@
 import { createApp } from "./app.js";
 import { gridFsStorage } from "./storage.js";
 import { connectHostedDatabase } from "./hosted-database.js";
+import { send } from "@vercel/queue";
+import { googleLoginSettings } from "./google-login.js";
 
 let app;
 export default async function handler(req, res) {
@@ -25,6 +27,15 @@ export default async function handler(req, res) {
       trustProxy: true,
       corsOrigin: process.env.CORS_ORIGIN || false,
       cronSecret: process.env.CRON_SECRET,
+      google: googleLoginSettings(),
+      schedulePickup: process.env.VERCEL ? (id, deadline) => send(
+        "paprint-pickups",
+        { id },
+        {
+          delaySeconds: Math.max(0, Math.ceil((deadline.getTime() - Date.now()) / 1000)),
+          idempotencyKey: `${id}-${deadline.getTime()}`,
+        },
+      ) : undefined,
     });
     return app(req, res);
   } catch (error) {

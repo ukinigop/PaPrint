@@ -4,7 +4,10 @@ export const User = model(
   "User",
   new Schema({
     email: { type: String, required: true, unique: true },
-    name: { type: String, required: true },
+    name: {
+      type: String,
+      required() { return !this.googleSubject; },
+    },
     phone: { type: String, default: "" },
     accountType: {
       type: String,
@@ -12,7 +15,13 @@ export const User = model(
       default: "customer",
     },
     savedShops: [{ type: Schema.Types.ObjectId, ref: "Shop" }],
-    passwordHash: { type: String, required: true, select: false },
+    passwordHash: {
+      type: String,
+      required() { return !this.googleSubject; },
+      select: false,
+    },
+    googleSubject: { type: String, unique: true, sparse: true },
+    profileCompletedAt: Date,
     defaultPaper: {
       type: String,
       enum: ["A4", "Letter", "Legal"],
@@ -22,6 +31,13 @@ export const User = model(
     createdAt: { type: Date, default: Date.now },
   }),
 );
+export const GoogleLoginTicket = model("GoogleLoginTicket", new Schema({
+  _id: String,
+  subject: { type: String, required: true },
+  email: { type: String, required: true },
+  nativeChallenge: String,
+  expiresAt: { type: Date, required: true, expires: 0 },
+}));
 export const AccountSession = model(
   "AccountSession",
   new Schema({
@@ -70,6 +86,7 @@ export const Shop = model(
       accent: String,
       monoRate: Number,
       colorRate: Number,
+      colorRateMax: Number,
       commissionRateBps: { type: Number, select: false },
       owner: {
         type: Schema.Types.ObjectId,
@@ -156,11 +173,18 @@ export const Order = model(
     ],
     settings,
     notes: String,
+    requestedPickupAt: Date,
+    printQuote: new Schema({
+      amountMin: Number,
+      amountMax: Number,
+      offeredAt: Date,
+    }, { _id: false }),
     amount: Number,
     pages: Number,
     status: {
       type: String,
       enum: [
+        "Awaiting quote",
         "Awaiting payment",
         "Queued",
         "Printing",
@@ -230,6 +254,16 @@ export const Order = model(
     commissionRateBps: { type: Number, select: false },
     commissionCentavos: { type: Number, select: false },
     readyAt: Date,
+    pickupConfirmation: {
+      type: new Schema({
+        customerAt: Date,
+        shopAt: Date,
+        completeAfter: Date,
+        completedAt: Date,
+        completedBy: { type: String, enum: ["both", "timeout"] },
+      }, { _id: false }),
+      default: undefined,
+    },
     estimatedPickupAt: Date,
     pickupEstimateUpdatedAt: Date,
     pickupEstimateUpdatedBy: { type: Schema.Types.ObjectId, ref: "User" },
@@ -243,6 +277,10 @@ Order.schema.set("toJSON", {
     delete json.commissionRateBps;
     delete json.commissionCentavos;
     if (json.gcashQr) delete json.gcashQr.path;
+    if (json.printQuote && !json.printQuote.offeredAt) {
+      delete json.gcashQr;
+      delete json.gcashRecipient;
+    }
     if (json.cashConfirmation?.dispute) delete json.cashConfirmation.dispute.actor;
     if (json.cashConfirmation?.resolution) delete json.cashConfirmation.resolution.actor;
     if (json.gcashPayment?.dispute) delete json.gcashPayment.dispute.actor;
@@ -253,6 +291,7 @@ Order.schema.set("toJSON", {
 Order.schema.index({ customer: 1, requestKey: 1 }, { unique: true });
 Order.schema.index({ shop: 1, paidAt: 1 });
 Order.schema.index({ "cashConfirmation.state": 1, "cashConfirmation.deadline": 1 });
+Order.schema.index({ status: 1, "pickupConfirmation.completeAfter": 1 });
 Order.schema.index({ shop: 1, "gcashPayment.reference": 1 }, {
   unique: true,
   partialFilterExpression: { "gcashPayment.state": "confirmed" },

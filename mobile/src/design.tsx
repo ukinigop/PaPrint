@@ -238,5 +238,5 @@ export function Pair({ label, value }: { label: string; value: string }) {
 }
 export const money = (n: number) => "₱" + n.toFixed(2);
 export const stage = (status: string) =>
-  status === "Queued" ? "Preparing" : status;
+  status === "Queued" ? "Preparing" : status === "Collected" ? "Completed" : status;
 export const orderCode = (id: string) => "#PR-" + id.slice(-6).toUpperCase();

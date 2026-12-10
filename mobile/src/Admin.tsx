@@ -27,6 +27,7 @@ import { PaymentReviews } from "./CashDisputes";
 import { OwnerIdPhoto, PrivatePhoto } from "./OwnerIdPhoto";
 import { ownerIdSides } from "./ownerForm";
 import { shopMapUrl, shopHours } from "./shopDiscovery";
+import { hasColorRange, moneyRange } from "./PrintQuote";
 
 const filters = ["submitted", "approved", "rejected", "draft"] as const;
 type RegistrationFilter = (typeof filters)[number];
@@ -387,7 +388,7 @@ function Registrations({
                 <Pair
                   label="B&W / color per page"
                   value={
-                    money(selected.monoRate) + " / " + money(selected.colorRate)
+                    money(selected.monoRate) + " / " + (hasColorRange(selected) ? moneyRange(selected.colorRate, selected.colorRateMax) : "Color unavailable")
                   }
                 />
                 <View style={s.rule} />

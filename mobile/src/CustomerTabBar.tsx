@@ -3,6 +3,7 @@ import { Pressable, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { router, usePathname } from "expo-router";
 import { Image } from "expo-image";
+import Feather from "@expo/vector-icons/Feather";
 import Animated, { cubicBezier } from "react-native-reanimated";
 import { Text } from "./ui";
 import { useStyles } from "./styles";
@@ -29,10 +30,6 @@ const artwork = {
   Orders: [
     require("../assets/navigation/order-body.svg"),
     require("../assets/navigation/order-check.svg"),
-  ],
-  Profile: [
-    require("../assets/navigation/profile-body.svg"),
-    require("../assets/navigation/profile-head.svg"),
   ],
 };
 // Finite selection feedback, inspired by the supplied BrewedOps animated-icon example.
@@ -66,7 +63,7 @@ const selectionFrames = {
     "55%": pose(-2, 1.08, 4),
     "100%": pose(0, 1),
   },
-  Profile: {
+  Messages: {
     "0%": pose(0, 1),
     "25%": pose(-3, 1.14),
     "55%": pose(-1, 1.06),
@@ -92,16 +89,9 @@ const frames = {
     "65%": { opacity: 1, transform: [{ scale: 0.95 }] },
     "100%": { opacity: 1, transform: [{ scale: 1 }] },
   },
-  Profile: {
-    "0%": { transform: [{ translateY: 0 }] },
-    "25%": { transform: [{ translateY: 2.6 }, { scale: 0.92 }] },
-    "50%": { transform: [{ translateY: -0.8 }, { scale: 1.05 }] },
-    "75%": { transform: [{ translateY: 1 }] },
-    "100%": { transform: [{ translateY: 0 }] },
-  },
 };
-const durations = { Print: 560, Shops: 520, Orders: 460, Profile: 500 };
-const emptyEvents = () => ({ Print: 0, Shops: 0, Orders: 0, Profile: 0 });
+const durations = { Print: 560, Shops: 520, Orders: 460, Messages: 500 };
+const emptyEvents = () => ({ Print: 0, Shops: 0, Orders: 0, Messages: 0 });
 function TabIcon({
   tab,
   selected,
@@ -128,6 +118,7 @@ function TabIcon({
         animationIterationCount: 1,
       }}
     >
+      {tab === "Messages" ? <Feather name="message-circle" size={iconSize} color={color} /> : <>
       <Image
         source={artwork[tab][0]}
         tintColor={color}
@@ -157,6 +148,7 @@ function TabIcon({
           style={{ width: iconSize, height: iconSize }}
         />
       </Animated.View>
+      </>}
     </Animated.View>
   );
 }

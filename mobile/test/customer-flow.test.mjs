@@ -219,3 +219,16 @@ test("a late booking result does not clear a newer draft; terminal retry stays t
     ["second", "first"],
   );
 });
+
+test("print requests submit the preferred pickup time and require review when the estimate range changes", async () => {
+  const current = { ...draft(), pickupTime: "2026-12-15T16:30" };
+  const changed = await placeBooking(current, 4, async (body) => {
+    const request = JSON.parse(body);
+    assert.equal(request.expectedAmount, 4);
+    assert.equal(request.expectedAmountMax, 12);
+    assert.equal(request.requestedPickupAt, "2026-12-15T08:30:00.000Z");
+    assert.equal(request.paymentMethod, "gcash");
+    throw Object.assign(new Error("Price changed"), { code: "PRICE_CHANGED", amount: 4, amountMax: 14 });
+  }, "gcash", 12);
+  assert.deepEqual(changed, { amount: 4, amountMax: 14 });
+});

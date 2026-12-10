@@ -32,6 +32,8 @@ const makeApp = (legacy = true) =>
     shopPin: "2468",
     enableLegacyShopAccess: legacy,
     uploadDir: folder,
+    checkEmailDomain: async () => true,
+    allowCustomerPasswordAuth: true,
     pushSender: async (notification) => pushes.push(notification),
   });
 before(async () => {
@@ -48,6 +50,7 @@ before(async () => {
           name: "Lifecycle Test",
           email,
           password: "Lifecycle-password-123",
+          phone: "09123456789",
           accountType,
         })
         .expect(201)

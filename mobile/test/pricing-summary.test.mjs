@@ -23,6 +23,10 @@ test("price breakdown explains selected pages, copies and Legal pricing using qu
   );
   assert.equal(pricingSummary({ pages: 4, amount: 4 }, settings), null);
   assert.equal(
+    pricingSummary({ pages: 4, rate: 4, rateMax: 12, paperMultiplier: 1, amount: 16, amountMax: 48 }, settings).equation,
+    "4 pages × ₱4.00–₱12.00 per page = ₱16.00–₱48.00",
+  );
+  assert.equal(
     pricingSummary(
       { pages: 4, rate: 0, paperMultiplier: 1, amount: 0 },
       settings,

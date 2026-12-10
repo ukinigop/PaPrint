@@ -25,6 +25,7 @@ const draft = () => ({
   ],
   requestKey: "original-key",
   notes: "Test",
+  pickupTime: "2026-12-15T16:30",
   settings: { ...emptyDraft().settings, pageRange: "2-3" },
 });
 
@@ -41,6 +42,7 @@ test("checkout reload restores ordered acknowledged PDFs, settings and the origi
   assert.equal(submitted.requestKey, "original-key");
   assert.deepEqual(submitted.fileIds, ["second", "first"]);
   assert.equal(submitted.settings.pageRange, "2-3");
+  assert.equal(submitted.requestedPickupAt, "2026-12-15T08:30:00.000Z");
   cache.write("customer", "local", completeDraft(recovered, "original-key"));
   assert.deepEqual(cache.read("customer", "local"), emptyDraft());
 });

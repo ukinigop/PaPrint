@@ -1,4 +1,5 @@
 import { defaults, emptyDraft, type Draft } from "./customerFlow";
+import { fromManilaInput } from "./pickupEstimate";
 
 type Storage = Pick<globalThis.Storage, "getItem" | "setItem" | "removeItem">;
 const key = (accountId: string, base: string) =>
@@ -42,6 +43,9 @@ export function draftCache(storage: Storage | undefined) {
           return emptyDraft();
         return {
           ...draft,
+          ...(draft.pickupTime === undefined ? {} : {
+            pickupTime: typeof draft.pickupTime === "string" && fromManilaInput(draft.pickupTime) ? draft.pickupTime : "",
+          }),
           settings: {
             ...draft.settings,
             sides: defaults.sides,

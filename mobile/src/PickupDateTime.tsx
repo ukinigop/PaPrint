@@ -4,16 +4,21 @@ import DateTimePicker from "@react-native-community/datetimepicker";
 import { MotionButton as Button } from "./motion";
 import { fromManilaInput, toManilaInput } from "./pickupEstimate";
 import { useAppearance } from "./Appearance";
+import { Text } from "./ui";
+import { useStyles } from "./styles";
 export function PickupDateTime({
   value,
   onChange,
   disabled,
+  label,
 }: {
   value: string;
   onChange: (value: string) => void;
   disabled: boolean;
+  label?: string;
 }) {
   const { scheme } = useAppearance();
+  const s = useStyles();
   const [mode, setMode] = useState<"date" | "time" | null>(null);
   const [fallback] = useState(() =>
     toManilaInput(new Date(Date.now() + 30 * 60000).toISOString()),
@@ -22,6 +27,7 @@ export function PickupDateTime({
   const date = new Date(fromManilaInput(current) || fromManilaInput(fallback)!);
   return (
     <View style={{ gap: 10 }}>
+      {label && <Text style={s.small}>{label}</Text>}
       <Button
         secondary
         title={

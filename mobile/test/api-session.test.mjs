@@ -30,6 +30,34 @@ beforeEach(async () => {
   storage.clear();
 });
 
+test("a retired server override cannot redirect requests or restore its credentials", async () => {
+  storage.set("paprint.api", "https://previous-server.example.test");
+  storage.set("paprint.accountToken", "old-account-token");
+  storage.set("paprint.session", "old-guest-token");
+  assert.equal(await api.restoreAccount(), null);
+  assert.equal(storage.size, 0);
+  let requested = false;
+  globalThis.fetch = async (url, options) => {
+    requested = true;
+    assert.equal(url, `${api.baseUrl}/api/health`);
+    assert.equal(options.headers.Authorization, "Bearer ");
+    return response({ ok: true });
+  };
+  await api.request("/health");
+  assert.equal(requested, true);
+});
+
+test("an existing session still restores when its saved server matches the configured origin", async () => {
+  storage.set("paprint.api", `${api.baseUrl}/`);
+  storage.set("paprint.accountToken", "current-account-token");
+  globalThis.fetch = async (url, options) => {
+    assert.equal(url, `${api.baseUrl}/api/auth/me`);
+    assert.equal(options.headers.Authorization, "Bearer current-account-token");
+    return response({ id: "account" });
+  };
+  assert.deepEqual(await api.restoreAccount(), { id: "account" });
+});
+
 test("large PDFs resume from the last acknowledged part and preserve their bytes", async () => {
   await api.acceptAccount({
     token: "test-token",

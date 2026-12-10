@@ -46,24 +46,29 @@ Set the following in Vercel Project Settings → Environment Variables for the d
 | `SHOP_PIN`                  | Optional; required only when ENABLE_LEGACY_SHOP_ACCESS=true    |
 | `SEED_SAMPLE_SHOPS`         | `true` to initialize sample shops on first connection          |
 | `CORS_ORIGIN`               | Optional exact web origin if using a separate frontend domain  |
+| `GOOGLE_CLIENT_ID`          | Google Cloud OAuth client ID for a Web application             |
+| `GOOGLE_CLIENT_SECRET`      | OAuth client secret. Set on the server only                    |
+| `GOOGLE_REDIRECT_URI`       | HTTPS site origin followed by `/api/auth/google/callback`      |
 
 Keep `JWT_SECRET` stable across redeployments so existing sessions retain access. Use a separate Atlas database and different credentials for previews if you enable them. No `EXPO_PUBLIC_API_URL` is needed for the hosted website: it automatically uses the same domain for `/api`. No `UPLOAD_DIR`, MongoDB binary, or local demo secret is needed on Vercel.
+
+In Google Cloud, configure the consent screen for external accounts, create a Web application OAuth client, and register the exact `GOOGLE_REDIRECT_URI`. Request only `openid email profile`. Provide PaPrint’s homepage and privacy policy for Google’s production brand setup. The native app uses the same HTTPS callback through its system browser and returns via the registered `paprint` scheme in a development or standalone build. See [Google OAuth setup](https://developers.google.com/identity/openid-connect/openid-connect).
 
 ## 5. Prepare accounts and deploy
 
 For a clean replacement of the guest/PIN prototype, select a fresh database name in `MONGODB_URI` on the same Atlas cluster. This leaves the old database available for recovery. Do not put credentials in Git. Preserve `JWT_SECRET`, keep `ENABLE_LEGACY_SHOP_ACCESS` unset/false, and leave sample seeding disabled.
 
-Create a customer account for the reviewer, then run the admin promotion command from [pilot setup](PILOT_SETUP.md) against that explicitly selected hosted database. Sign in again to open the admin dashboard. Owners register and submit front and back photos of the same valid ID for approval, then open their approved shop. The local demo credentials are never created by the hosted API.
+For a new reviewer, sign in with Google and finish the profile. Run the admin promotion command from [pilot setup](PILOT_SETUP.md) against that explicitly selected hosted database, then sign in again. Existing password-based administrators use the shop owner and admin sign-in link. Owners register and submit front and back photos of the same valid ID for approval, then open their approved shop.
 
 ## 6. Deploy and verify
 
 Deploy from Vercel after the configured changes have been pushed to GitHub. Check:
 
 1. `https://YOUR-DOMAIN/api/health` returns `{"ok":true}`. The handler validates the environment and connects to Atlas before serving it.
-2. Create an email account or sign in; the home screen should show seeded shops without asking for a local computer address.
-3. Upload `samples/sample-print.pdf`, choose options, and confirm an order.
-4. Sign in with an approved shop-owner account, open the workspace order queue, and move the order through Printing and Done.
-5. Return to the customer's Orders screen and verify the pickup details. Reload and verify the order and PDF still exist. Confirm cash payment before collecting. Also verify customer cancellation and shop rejection on separate Preparing orders, including History and no payment due.
+2. Continue with Google as a customer, enter a full name and mobile number, and check that the profile shows the submitted name.
+3. In a test environment, upload `samples/sample-print.pdf`, choose print options and a requested pickup time, then submit a print request.
+4. Sign in as the assigned shop owner, preview the PDF, and send the quote. Check that the customer can then submit a GCash reference. Verify the reference as the owner before moving the order through Printing and Ready for pickup. Exchange a message in both directions.
+5. Confirm pickup from the customer and shop views. Verify immediate completion with two confirmations and automatic completion after 30 minutes with one confirmation. Verify cancellation and rejection on separate requests awaiting quotes.
 6. Check Vercel function logs if you get a 503; it indicates missing configuration or an unreachable database.
 
 ### Verify automatic cash confirmation
@@ -74,14 +79,18 @@ The two-hour deadline is enforced by the API regardless of sweep timing. Order a
 
 Shop workspaces display requests during their normal refresh. Validate background phone alerts on a real owner device that enabled phone alerts in a configured native build. Confirm on the device that tapping the alert opens the matching order.
 
+### Verify automatic pickup completion
+
+The first pickup confirmation stores a 30-minute deadline in MongoDB and publishes a delayed job to the `paprint-pickups` Vercel queue. The private `api/pickup-completion.js` consumer closes orders that are due. Check the production queue in Vercel after deploying. The existing scheduled sweep and order views also complete overdue pickups if a job is delayed. An order with zero pickup confirmations stays ready for pickup.
+
 ## Connect the phone app to the hosted API
 
-Set `EXPO_PUBLIC_API_URL=https://YOUR-DOMAIN` in `mobile/.env`, restart Expo, and reload the phone app. If you previously saved a local server address, use the connection screen to change it to the hosted URL. A rebuilt standalone app must include this value at build time. This makes the backend accessible without keeping your computer's demo server running. Expo Go still needs its development server to load the app; standalone builds use EAS.
+Set `EXPO_PUBLIC_API_URL=https://YOUR-DOMAIN` in `mobile/.env`, restart Expo, and reload the phone app. A rebuilt standalone app must include this value at build time. This makes the backend accessible without keeping your computer's demo server running. Expo Go still needs its development server to load the app; standalone builds use EAS.
 
 ## Upload and prototype limits
 
 PaPrint supports up to **five print PDFs per booking, 25 MB each**. The hosted app sends PDFs of 3 MB or more in 2 MiB requests to stay within Vercel’s default 4.5 MB function request limit. MongoDB expires unfinished upload parts after one hour. The API validates and assembles the original PDF before it can be booked, then streams previews and downloads to authorized users. The local demo accepts the same 25 MB limit. ID and shop photos have their own 3 MB limit.
 
-The customer app uses email accounts and persistent sessions. The owner workspace checks account ownership against MongoDB. The legacy staff API is disabled by default; enable it explicitly only for local compatibility testing. Administrators approve or reject partner registrations in the approval dashboard; see [pilot setup](PILOT_SETUP.md) to promote a reviewer account. Email verification and password recovery are not implemented yet. It is ready for an MVP demonstration, not public customer onboarding. In-memory rate limiting is best-effort per Vercel instance; configure Vercel Firewall rules for shared abuse protection. Background phone push still needs Expo push credentials; the in-app notification flow works without them. Existing upstream Expo dependency advisories remain documented in the main README.
+Customers sign in with Google and use persistent sessions. The owner workspace checks account ownership against MongoDB. The legacy staff API is disabled by default and is available for local compatibility testing. Administrators approve or reject partner registrations in the approval dashboard. In-memory rate limiting is best-effort per Vercel instance. Background phone push requires Expo push credentials. [Pilot setup](PILOT_SETUP.md)
 
 References: [Vercel function limits](https://vercel.com/docs/functions/limitations), [MongoDB GridFS](https://www.mongodb.com/docs/drivers/node/current/crud/gridfs/), [Expo web publishing](https://docs.expo.dev/guides/publishing-websites/).

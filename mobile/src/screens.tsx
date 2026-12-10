@@ -11,9 +11,10 @@ import { Admin } from "./Admin";
 import { Brand } from "./Brand";
 import Feather from "@expo/vector-icons/Feather";
 import { BookingProgress, CityMark, StudioPrint } from "./Studio";
-import { UploadFilePreview } from "./UploadFilePreview";
+import { PdfFilePreview } from "./PdfFilePreview";
 import { pricingSummary } from "./pricingSummary";
-import { canEstimatePickup, pickupTimeLabel } from "./pickupEstimate";
+import { canEstimatePickup, fromManilaInput, pickupTimeLabel } from "./pickupEstimate";
+import { PickupDateTime } from "./PickupDateTime";
 import React, { useEffect, useRef, useState } from "react";
 import {
   KeyboardAvoidingView,
@@ -54,13 +55,16 @@ import {
   SuccessNotice,
   UploadProgress,
 } from "./motion";
-import { AccountLoading, AccountScreen } from "./AccountScreen";
+import { AccountLoading, AccountScreen, CompleteCustomerProfile } from "./AccountScreen";
+import { PickupConfirmation } from "./PickupConfirmation";
+import { Messages } from "./Messages";
+import { hasColorRange, moneyRange, orderTotal } from "./PrintQuote";
 import { useApp } from "./state";
 import * as api from "./api";
 import type { Order } from "./types";
 import { Workspace } from "./Workspace";
 import { StaleSessionError, uploadBatch, placeBooking } from "./customerFlow";
-import { phoneDigits, validPhone } from "./accountValidation";
+import { mobileNumberMessage, validPhone } from "./accountValidation";
 import { useQuote } from "./useQuote";
 import { ShopGallery } from "./ShopGallery";
 import { ShopCard } from "./ShopCard";
@@ -80,6 +84,7 @@ function Frame({
   subtitle,
   tab,
   back,
+  backAction,
   backLabel = "Back",
   footer,
   bookingStep,
@@ -90,6 +95,7 @@ function Frame({
   subtitle?: string;
   tab?: Tab;
   back?: Href;
+  backAction?: () => void;
   backLabel?: string;
   footer?: React.ReactNode;
   bookingStep?: React.ComponentProps<typeof BookingProgress>["current"];
@@ -149,7 +155,7 @@ function Frame({
                 accessibilityLabel={
                   backLabel === "Back" ? "Go back" : "Back to " + backLabel
                 }
-                onPress={() => router.dismissTo(back)}
+                onPress={backAction ?? (() => router.dismissTo(back))}
                 style={[s.row, { minWidth: 44, minHeight: 44 }]}
               >
                 <Feather name="arrow-left" size={19} color={colors.primary} />
@@ -158,7 +164,16 @@ function Frame({
             ) : (
               <Brand width={34} />
             )}
-            <CityMark />
+            <View style={s.row}>
+              <CityMark />
+              {tab && (
+                <Pressable accessibilityRole="button" accessibilityLabel="Profile"
+                  style={[s.iconAction, { borderWidth: 1, borderColor: colors.line, borderRadius: 22 }]}
+                  onPress={() => router.push("/profile")}>
+                  <Feather name="user" size={20} color={colors.primary} />
+                </Pressable>
+              )}
+            </View>
           </View>
           <View style={{ gap: 6 }}>
             <Text accessibilityRole="header" style={s.heading}>
@@ -271,7 +286,7 @@ function OrderCard({
                     : "primary"
             }
           >
-            {cashUnderReview(order) || order.status === "Awaiting payment" ? paymentLabel(order) : stage(order.status)}
+            {cashUnderReview(order) || order.status === "Awaiting payment" || order.status === "Awaiting quote" ? paymentLabel(order) : stage(order.status)}
           </Pill>
         </View>
         <View style={{ gap: 3 }}>
@@ -290,7 +305,7 @@ function OrderCard({
           </Text>
         </View>
         <Text style={s.small}>
-          {cashUnderReview(order) || order.status === "Awaiting payment" ? money(order.amount) : isCancelledOrRejected(order)
+          {cashUnderReview(order) || order.status === "Awaiting payment" || order.status === "Awaiting quote" ? orderTotal(order) : isCancelledOrRejected(order)
             ? "No payment due"
             : order.paymentStatus === "paid"
               ? money(order.amount) + " · Paid"
@@ -704,6 +719,8 @@ function ShopDetails({ id, from }: { id: string; from?: string }) {
               ongoing + (ongoing === 1 ? " ongoing order" : " ongoing orders")
             }
           />
+          {app.workspace?._id !== shop._id && <Button secondary title="Message shop"
+            onPress={() => router.push({ pathname: "/conversation", params: { peer: shop._id } })} />}
         </Card>
         <View style={{ position: "absolute", top: 28, right: 28 }}>
           <BookmarkButton shopId={shop._id} name={shop.name} />
@@ -712,9 +729,9 @@ function ShopDetails({ id, from }: { id: string; from?: string }) {
       <Card>
         <Text style={s.cardTitle}>Services</Text>
         <Pair label="Black & white" value={money(shop.monoRate) + " / page"} />
-        <Pair label="Full color" value={money(shop.colorRate) + " / page"} />
+        <Pair label="Full color" value={hasColorRange(shop) || !shop.acceptsGcash ? moneyRange(shop.colorRate, shop.colorRateMax) + " / page" : "Unavailable"} />
         <Pair label="Paper sizes" value="A4 · Letter · Legal" />
-        <Text style={s.small}>Final price shown at checkout.</Text>
+        <Text style={s.small}>The shop reviews print requests and sends the final quote before you pay.</Text>
       </Card>
       <Card>
         <Text style={s.cardTitle}>Pickup location</Text>
@@ -760,7 +777,7 @@ function FileRows({ busy = false }: { busy?: boolean }) {
           ]}
         >
           <Feather name="file-text" size={19} color={colors.primary} />
-          <UploadFilePreview id={f._id} name={f.name}>
+          <PdfFilePreview id={f._id} name={f.name}>
             <Text
               style={s.body}
               numberOfLines={2}
@@ -773,7 +790,7 @@ function FileRows({ busy = false }: { busy?: boolean }) {
               {f.pages} {f.pages === 1 ? "page" : "pages"} ·{" "}
               {Math.ceil(f.size / 1024).toLocaleString()} KB
             </Text>
-          </UploadFilePreview>
+          </PdfFilePreview>
           <Pressable
             accessibilityRole="button"
             accessibilityLabel={"Remove " + f.name}
@@ -1033,8 +1050,9 @@ function Options() {
     setInvalidCopies(null);
     change({ copies });
   }
-  const notesHelp =
-    "Request double-sided printing, binding, or lamination here. Confirm any extra cost with the shop.";
+  const shop = app.shops.find((item) => item._id === app.draft.shop?._id) ?? app.draft.shop;
+  const colorAvailable = !shop.acceptsGcash || hasColorRange(shop);
+  const notesHelp = "Add instructions the shop should review with your files.";
   return (
     <Frame
       title="Print options"
@@ -1053,7 +1071,7 @@ function Options() {
               <Text style={s.small}>Estimated total</Text>
               <Text style={s.cardTitle}>
                 {quote.status === "success" && quote.quote
-                  ? money(quote.quote.amount)
+                  ? moneyRange(quote.quote.amount, quote.quote.amountMax)
                   : copiesError
                     ? "Check copies"
                     : customEmpty
@@ -1065,13 +1083,13 @@ function Options() {
             </View>
             <View style={{ flexGrow: 1 }}>
               <Button
-                title="Review order"
+                title="Review print request"
                 disabled={quote.status !== "success"}
                 onPress={() => {
                   if (quote.status === "success" && quote.quote) {
                     router.push({
                       pathname: "/review",
-                      params: { amount: String(quote.quote.amount) },
+                      params: { amount: String(quote.quote.amount), ...(quote.quote.amountMax === undefined ? {} : { amountMax: String(quote.quote.amountMax) }) },
                     });
                   }
                 }}
@@ -1157,10 +1175,11 @@ function Options() {
         <View style={s.rule} />
         <Text style={s.fieldLabel}>Color mode</Text>
         <Segments
-          values={["Black & white", "Color"] as const}
+          values={colorAvailable ? ["Black & white", "Color"] : ["Black & white"]}
           value={settings.color}
           onChange={(color) => change({ color })}
         />
+        {!colorAvailable && <Text style={s.small}>This shop hasn’t set a color price range yet.</Text>}
         <View style={s.rule} />
         <Field
           label="Copies"
@@ -1218,14 +1237,20 @@ function Options() {
     </Frame>
   );
 }
-function Review({ amount }: { amount: string }) {
+function Review({ amount, amountMax }: { amount: string; amountMax?: string }) {
   const s = useStyles();
   const { colors } = useAppearance();
   const app = useApp(),
     { busy, run } = useAction();
   const [reviewedAmount, setReviewedAmount] = useState(Number(amount) || 0);
+  const [reviewedMax, setReviewedMax] = useState(() => amountMax && Number(amountMax) >= Number(amount) && Number.isFinite(Number(amountMax)) ? Number(amountMax) : undefined);
   const [priceNotice, setPriceNotice] = useState("");
   const [submitted, setSubmitted] = useState("");
+  const [now, setNow] = useState(Date.now);
+  useEffect(() => {
+    const timer = setInterval(() => setNow(Date.now()), 30000);
+    return () => clearInterval(timer);
+  }, []);
   if (submitted)
     return <Redirect href={{ pathname: "/order", params: { id: submitted } }} />;
   if (!app.draft.shop || !app.draft.files.length)
@@ -1235,12 +1260,16 @@ function Review({ amount }: { amount: string }) {
     return <Redirect href="/options" />;
   const shop = app.shops.find((item) => item._id === draft.shop?._id) ?? app.draft.shop;
   const gcash = Boolean(shop.acceptsGcash);
+  const pickupAt = fromManilaInput(draft.pickupTime ?? "");
+  const pickupValid = Boolean(pickupAt && Date.parse(pickupAt) > now);
   async function submit() {
+    if (!pickupAt || Date.parse(pickupAt) <= Date.now()) throw new Error("Choose a pickup date and time in the future.");
     const current = api.captureSession();
     let result: Awaited<ReturnType<typeof placeBooking>>;
     try {
       result = await placeBooking(draft, reviewedAmount, (body) =>
         api.request<Order>("/orders", { method: "POST", body }), gcash ? "gcash" : "pickup",
+        reviewedMax,
       );
     } catch (error) {
       if ((error as { code?: string }).code === "PAYMENT_METHOD_CHANGED") {
@@ -1253,8 +1282,9 @@ function Review({ amount }: { amount: string }) {
     if (!current()) return;
     if (!result.order) {
       setReviewedAmount(result.amount);
+      setReviewedMax(result.amountMax);
       setPriceNotice(
-        "The shop updated its rates. Check the new total and confirm to place your order.",
+        "The shop updated its rates. Review the new estimate before sending your request.",
       );
       return;
     }
@@ -1265,7 +1295,7 @@ function Review({ amount }: { amount: string }) {
   }
   return (
     <Frame
-      title="Review order"
+      title="Review print request"
       bookingStep="Review"
       back="/options"
       backLabel="Options"
@@ -1278,13 +1308,14 @@ function Review({ amount }: { amount: string }) {
           )}
           <View style={[s.between, { flexWrap: "wrap" }]}>
             <View style={{ flexGrow: 1, gap: 2 }}>
-              <Text style={s.small}>{gcash ? "GCash before printing" : "Cash due at pickup"}</Text>
-              <Text style={s.cardTitle}>{money(reviewedAmount)}</Text>
+              <Text style={s.small}>Estimated total</Text>
+              <Text style={s.cardTitle}>{moneyRange(reviewedAmount, reviewedMax)}</Text>
             </View>
             <View style={{ flexGrow: 1 }}>
               <Button
-                title={gcash ? "Continue to GCash payment" : "Place order"}
+                title="Send print request"
                 loading={busy}
+                disabled={!pickupValid}
                 onPress={() => void run(submit)}
               />
             </View>
@@ -1292,6 +1323,15 @@ function Review({ amount }: { amount: string }) {
         </View>
       }
     >
+      <Card>
+        <Text style={s.cardTitle}>Pickup</Text>
+        <PickupDateTime label="Requested pickup date and time" value={draft.pickupTime ?? ""} disabled={busy}
+          onChange={(pickupTime) => app.setDraft((current) => ({ ...current, pickupTime }))} />
+        <Text style={s.small}>Pickup times use Philippine time. Wait for the shop to mark the order ready before collecting.</Text>
+        {!!draft.pickupTime && !pickupValid && <Text accessibilityRole="alert" style={s.error}>
+          Choose a pickup date and time in the future.
+        </Text>}
+      </Card>
       <Card>
         <View style={s.between}>
           <Text style={s.fieldLabel}>Pickup shop</Text>
@@ -1305,6 +1345,11 @@ function Review({ amount }: { amount: string }) {
         </View>
         <Text style={s.cardTitle}>{shop.name}</Text>
         <Text style={s.body}>{shop.locationAddress || shop.address}</Text>
+        <Text style={s.small}>The shop will review your files and send a final quote before payment.</Text>
+        {app.workspace?._id !== shop._id && <>
+          <Text style={s.small}>Have questions? Message the shop directly or ask at pickup.</Text>
+          <LinkText onPress={() => router.push({ pathname: "/conversation", params: { peer: shop._id } })}>Message shop</LinkText>
+        </>}
       </Card>
       <Card>
         <View style={s.between}>
@@ -1378,7 +1423,7 @@ function Orders({ view }: { view?: string }) {
           <Text style={s.muted}>
             {filter === "Active"
               ? "Choose a shop to start a print order."
-              : "Collected, cancelled and rejected orders appear here."}
+              : "Completed, cancelled and rejected orders appear here."}
           </Text>
           {filter === "Active" && (
             <LinkText onPress={() => router.navigate("/shops")}>
@@ -1424,13 +1469,18 @@ function OrderDetails({ id, from }: { id: string; from?: string }) {
     );
   return (
     <Frame
-      title={cashUnderReview(order) || order.status === "Awaiting payment" ? paymentLabel(order) : stage(order.status)}
+      title={cashUnderReview(order) || order.status === "Awaiting payment" || order.status === "Awaiting quote" ? paymentLabel(order) : stage(order.status)}
       subtitle={orderCode(order._id) + " · " + order.shop.name}
       tab="Orders"
       back={back}
       backLabel={backLabel}
     >
       {isCancelledOrRejected(order) && <OrderOutcome order={order} />}
+      {order.status === "Awaiting quote" && <Card tint>
+        <Text style={s.body}>The shop will review your files and send the final price here. You can pay once the quote arrives.</Text>
+        <Pair label="Estimated total" value={orderTotal(order)} />
+        {order.requestedPickupAt && <Pair label="Requested pickup" value={pickupTimeLabel(order.requestedPickupAt)} />}
+      </Card>}
       {order.status === "Awaiting payment" && order.paymentMethod === "gcash" && (
         <CustomerGcashPayment key={order._id} order={order} busy={busy}
           submit={(reference) => void run(async () => {
@@ -1458,13 +1508,23 @@ function OrderDetails({ id, from }: { id: string; from?: string }) {
           </Text>
         </Card>
       )}
-      {canEstimatePickup(order) && !cashUnderReview(order) && (
+      {order.paymentMethod === "gcash" &&
+        (order.status === "Ready for pickup" || order.pickupConfirmation) && (
+          <Card>
+            <PickupConfirmation order={order} side="customer" busy={busy} onConfirm={() => void run(async () => {
+              const updated = await api.request<Order>(`/orders/${order._id}/confirm-pickup`, { method: "POST" });
+              app.setOrders((previous) => previous.map((item) => item._id === updated._id ? updated : item));
+              await app.refresh(true, true);
+            })} />
+          </Card>
+        )}
+      {canEstimatePickup(order) && !cashUnderReview(order) && (order.estimatedPickupAt || !order.requestedPickupAt) && (
         <Card tint>
           <Text style={s.cardTitle}>Estimated pickup</Text>
           <Text style={s.body}>
             {order.estimatedPickupAt
               ? pickupTimeLabel(order.estimatedPickupAt)
-              : "Waiting for the shop to set a pickup time."}
+              : "Waiting for the shop’s pickup estimate."}
           </Text>
           <Text style={s.small}>
             {order.estimatedPickupAt &&
@@ -1481,6 +1541,10 @@ function OrderDetails({ id, from }: { id: string; from?: string }) {
         <Text style={s.body}>
           {order.shop.locationAddress || order.shop.address}
         </Text>
+        {app.workspace?._id !== order.shop._id && <>
+          <Text style={s.small}>Have questions? Message the shop directly or ask at pickup.</Text>
+          <LinkText onPress={() => router.push({ pathname: "/conversation", params: { peer: order.shop._id } })}>Message shop</LinkText>
+        </>}
         {order.status === "Ready for pickup" && (
           <LinkText
             onPress={() => {
@@ -1520,6 +1584,7 @@ function OrderDetails({ id, from }: { id: string; from?: string }) {
           value={order.settings.paper + " · " + order.settings.color}
         />
         <Pair label="Copies" value={String(order.settings.copies)} />
+        {order.requestedPickupAt && order.status !== "Awaiting quote" && <Pair label="Requested pickup" value={pickupTimeLabel(order.requestedPickupAt)} />}
         {order.settings.sides === "Double-sided" && (
           <Pair label="Sides" value={order.settings.sides} />
         )}
@@ -1528,13 +1593,15 @@ function OrderDetails({ id, from }: { id: string; from?: string }) {
         )}
         <Pair
           label={
-            isCancelledOrRejected(order)
+            order.printQuote && !order.printQuote.offeredAt
+              ? "Estimated total"
+              : isCancelledOrRejected(order)
               ? "Original quoted total"
               : order.paymentStatus === "paid"
                 ? "Amount paid"
                 : order.paymentMethod === "gcash" ? "GCash total" : cashUnderReview(order) ? "Reported cash amount" : "Due on pickup"
           }
-          value={money(order.amount)}
+          value={orderTotal(order)}
         />
       </Card>
       {order.paymentMethod !== "gcash" && <CustomerCashPickup key={order._id} order={order} busy={busy} onConfirm={() => run(async () => {
@@ -1632,9 +1699,9 @@ function Profile() {
           <Field
             label="Mobile number"
             value={phone}
-            onChangeText={(value) => setPhone(phoneDigits(value))}
+            onChangeText={setPhone}
             keyboardType="phone-pad"
-            maxLength={11}
+            maxLength={24}
           />
           <Button
             title="Save details"
@@ -1645,8 +1712,7 @@ function Profile() {
             loading={savingDetails}
             onPress={() =>
               void saveDetails(async () => {
-                if (!validPhone(phone))
-                  throw new Error("Enter an 11-digit mobile number.");
+                if (!validPhone(phone)) throw new Error(mobileNumberMessage);
                 await app.updateProfile({ name, phone });
                 setSaved("Details saved.");
               })
@@ -1735,7 +1801,8 @@ function Profile() {
     <Frame
       title="Profile"
       subtitle="Your account, preferences and support."
-      tab="Profile"
+      back="/home"
+      backAction={() => router.canGoBack() ? router.back() : router.replace("/home")}
     >
       <Card>
         <View style={[s.row, { gap: 14 }]}>
@@ -1826,18 +1893,22 @@ function AccountRoute() {
     page?: string;
     id?: string;
     amount?: string;
+    amountMax?: string;
     view?: string;
     status?: string;
     from?: string;
+    staff?: string;
+    peer?: string;
   }>();
   const app = useApp();
   const screen = typeof params.page === "string" ? params.page : "home";
   if (app.restoring) return <AccountLoading />;
+  if (app.user?.needsProfile) return <CompleteCustomerProfile />;
   if (!app.user)
     return screen === "signup" ? (
       <AccountScreen signup />
     ) : screen === "login" ? (
-      <AccountScreen />
+      <AccountScreen key={params.staff} staff={params.staff === "1"} />
     ) : (
       <Redirect href="/login" />
     );
@@ -1872,7 +1943,7 @@ function AccountRoute() {
     case "options":
       return <Options />;
     case "review":
-      return <Review amount={params.amount || ""} />;
+      return <Review amount={params.amount || ""} amountMax={params.amountMax} />;
     case "gcash":
       return (
         <Redirect
@@ -1888,9 +1959,16 @@ function AccountRoute() {
       return <OrderDetails id={params.id || ""} from={params.from} />;
     case "profile":
       return <Profile />;
+    case "messages":
+    case "conversation":
+      return <Frame title="Messages" tab="Messages"
+        back={screen === "conversation" ? "/messages" : undefined} backLabel="Inbox">
+        <Messages peer={typeof params.peer === "string" ? params.peer : undefined}
+          open={(peer) => router.push({ pathname: "/conversation", params: { peer } })} />
+      </Frame>;
     case "workspace":
       return app.user.accountType === "owner" ? (
-        <Workspace view={params.view || "Overview"} id={params.id || ""} />
+        <Workspace view={params.view || "Overview"} id={params.id || ""} peer={params.peer} />
       ) : (
         <Redirect href="/profile" />
       );

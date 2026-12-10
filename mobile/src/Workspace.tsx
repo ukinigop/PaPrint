@@ -1,7 +1,7 @@
 import {
   canEndOrder,
   cashUnderReview,
-  gcashLocked,
+  needsGcashVerification,
   isActiveOrder,
   isTerminalOrder,
   isCancelledOrRejected,
@@ -23,6 +23,7 @@ import { router, useLocalSearchParams } from "expo-router";
 import * as DocumentPicker from "expo-document-picker";
 import * as ImagePicker from "expo-image-picker";
 import { useApp } from "./state";
+import { mobileNumberMessage, validEmail, validPhone } from "./accountValidation";
 import { Text } from "./ui";
 import { useStyles } from "./styles";
 import { useAppearance } from "./Appearance";
@@ -37,7 +38,12 @@ import {
   Segments,
   stage,
 } from "./design";
-import { MotionButton as Button, SuccessNotice } from "./motion";
+import { MotionButton as Button, MotionReveal, SuccessNotice } from "./motion";
+import { AccountLoading } from "./AccountScreen";
+import { PickupConfirmation } from "./PickupConfirmation";
+import { Messages } from "./Messages";
+import { ColorRateFields, colorRates, hasColorRange, moneyRange, orderTotal, ShopPrintQuote } from "./PrintQuote";
+import { PdfFilePreview } from "./PdfFilePreview";
 import * as api from "./api";
 import type { GcashRecipient, Order, Shop } from "./types";
 import { OwnerFilePrint } from "./OwnerFilePrint";
@@ -45,7 +51,7 @@ import { OwnerFileDownload } from "./OwnerFileDownload";
 import { Brand } from "./Brand";
 import Feather from "@expo/vector-icons/Feather";
 import { OwnerPickupEstimate } from "./OwnerPickupEstimate";
-import { canEstimatePickup } from "./pickupEstimate";
+import { canEstimatePickup, pickupTimeLabel } from "./pickupEstimate";
 import { ShopLocationPicker } from "./ShopLocationPicker";
 import { OwnerLocation } from "./OwnerLocation";
 import { OwnerCommissions } from "./Commissions";
@@ -66,9 +72,10 @@ import {
   type RegistrationStep,
 } from "./ownerForm";
 
-const views = ["Orders", "Shop profile", "Commissions", "Settings"] as const;
+const views = ["Orders", "Messages", "Shop profile", "Commissions", "Settings"] as const;
 const viewIcons = {
   Orders: "inbox",
+  Messages: "message-circle",
   "Shop profile": "map-pin",
   Commissions: "dollar-sign",
   Settings: "settings",
@@ -81,9 +88,11 @@ type QueueScope = (typeof queueScopes)[number];
 export function Workspace({
   view: requestedView,
   id,
+  peer,
 }: {
   view: string;
   id: string;
+  peer?: string;
 }) {
   const s = useStyles();
   const { colors } = useAppearance();
@@ -105,11 +114,13 @@ export function Workspace({
       ? "Settings"
       : requestedView === "Commissions" && approved
         ? "Commissions"
+      : requestedView === "Messages" && approved
+        ? "Messages"
       : requestedView === "Orders" || (requestedView === "Overview" && approved)
         ? "Orders"
         : shopView;
   const activeNav = view === "Business registration" ? "Shop profile" : view;
-  const availableViews = approved ? views : views.filter((view) => view !== "Commissions");
+  const availableViews = approved ? views : views.filter((view) => view !== "Commissions" && view !== "Messages");
   const navLabel = (v: (typeof views)[number]) =>
     v === "Shop profile" && !approved ? "Registration" : v;
   const [form, setForm] = useState(() => ownerSnapshot(shop, app.user!));
@@ -123,6 +134,7 @@ export function Workspace({
     hours,
     mono,
     color,
+    colorMax,
     open,
     latitude,
     longitude,
@@ -145,6 +157,7 @@ export function Workspace({
   const setHours = (value: string) => edit("hours", value);
   const setMono = (value: string) => edit("mono", value);
   const setColor = (value: string) => edit("color", value);
+  const setColorMax = (value: string) => edit("colorMax", value);
   const setOpen = (value: boolean) => edit("open", value);
   const remoteKey = JSON.stringify(ownerSnapshot(shop, app.user!));
   const [receivedKey, setReceivedKey] = useState(remoteKey);
@@ -171,6 +184,10 @@ export function Workspace({
   const cashRequests = app.ownerOrders.filter((o) => o.cashConfirmation?.state === "pending")
     .sort((a, b) => (a.cashConfirmation?.deadline ?? "").localeCompare(b.cashConfirmation?.deadline ?? ""));
   const gcashRequests = app.ownerOrders.filter((o) => o.status === "Awaiting payment" && o.gcashPayment?.state === "pending");
+  const quoteRequests = app.ownerOrders.filter((o) => o.status === "Awaiting quote");
+  const newUnpaidOrder = app.ownerOrders.find(o =>
+    o.status === "Awaiting payment" && !o.gcashPayment && app.newOrderIds.has(o._id),
+  );
   const registering = view === "Business registration";
   const title = id
     ? "Order " + orderCode(id)
@@ -193,6 +210,9 @@ export function Workspace({
     if (fromQueue === "1" && router.canGoBack()) router.back();
     else router.replace({ pathname: "/workspace", params: { view: "Orders" } });
   }
+  function messageCustomer(customer: string) {
+    router.push({ pathname: "/workspace", params: { view: "Messages", peer: customer } });
+  }
   async function run(name: string, action: () => Promise<unknown>) {
     if (lock.current) return;
     lock.current = true;
@@ -213,8 +233,10 @@ export function Workspace({
         "Your shop details changed in another session. Reload the latest settings before continuing.",
       );
     if (shop && !dirty && shop.gcashRecipient) return shop;
-    if (gcashName.trim().length < 2 || !/^09\d{9}$/.test(gcashMobile))
-      throw new Error("Enter your GCash business name and an 11-digit mobile number starting with 09.");
+    if (!validPhone(contact)) throw new Error(mobileNumberMessage);
+    if (!validEmail(email)) throw new Error("Enter a valid business email address.");
+    if (gcashName.trim().length < 2 || !validPhone(gcashMobile))
+      throw new Error("Enter your GCash business name and a valid Philippine mobile number.");
     const next = await api.request<Shop>("/workspace", {
       method: "PUT",
       body: JSON.stringify({
@@ -233,7 +255,7 @@ export function Workspace({
         email,
         hours,
         monoRate: Number(mono),
-        colorRate: Number(color),
+        ...colorRates(color, colorMax),
         gcashRecipient: { name: gcashName.trim(), mobile: gcashMobile },
       }),
     });
@@ -351,6 +373,17 @@ export function Workspace({
       }
     });
   }
+  if (!app.workspaceReady) {
+    if (!app.refreshError) return <AccountLoading />;
+    return (
+      <SafeAreaView style={[s.safe, { justifyContent: "center", padding: 22 }]}>
+        <Card>
+          <Text accessibilityRole="alert" style={s.error}>{app.refreshError}</Text>
+          <Button title="Retry loading workspace" loading={app.loading} onPress={() => void app.refresh(true)} />
+        </Card>
+      </SafeAreaView>
+    );
+  }
   return (
     <SafeAreaView style={s.safe}>
       <KeyboardAvoidingView
@@ -383,8 +416,9 @@ export function Workspace({
               <Pressable
                 key={v}
                 accessibilityRole="button"
+                accessibilityLabel={navLabel(v)}
                 onPress={() => {
-                  if (id || activeNav !== v) go(v);
+                  if (id || peer || activeNav !== v) go(v);
                 }}
                 accessibilityState={{ selected: activeNav === v }}
                 style={{
@@ -464,7 +498,7 @@ export function Workspace({
               values={availableViews.map(navLabel)}
               value={navLabel(activeNav)}
               onChange={(next) => {
-                if (id || next !== navLabel(activeNav))
+                if (id || peer || next !== navLabel(activeNav))
                   go(next === "Registration" ? "Business registration" : next);
               }}
             />
@@ -475,7 +509,10 @@ export function Workspace({
           style={{ flex: 1 }}
           contentContainerStyle={{ padding: wide ? 32 : 16, gap: 18 }}
         >
-          {!!id && <LinkText onPress={backToQueue}>‹ Back to orders</LinkText>}
+          {!!id && <View style={[s.between, { flexWrap: "wrap" }]}>
+            <LinkText onPress={backToQueue}>‹ Back to orders</LinkText>
+            {!!order?.customer && <LinkText onPress={() => messageCustomer(order.customer)}>Message customer</LinkText>}
+          </View>}
           <View style={[s.between, { flexWrap: "wrap" }]}>
             <View style={{ flex: 1, gap: 4 }}>
               <Text accessibilityRole="header" style={s.heading}>
@@ -629,14 +666,9 @@ export function Workspace({
                     <Pair label="GCash business name" value={gcashName} />
                     <Pair label="GCash mobile number" value={gcashMobile} />
                     {shop?.gcashQr && <PrivatePhoto key={shop.gcashQr._id} route={`/workspace/gcash-qr/${shop.gcashQr._id}`} label="GCash business QR for review" />}
-                    <Pair
-                      label="B&W / color per page"
-                      value={
-                        money(shop?.monoRate ?? Number(mono)) +
-                        " / " +
-                        money(shop?.colorRate ?? Number(color))
-                      }
-                    />
+                    <Pair label="Black & white per page" value={money(shop?.monoRate ?? Number(mono))} />
+                    <Pair label="Color per page" value={shop && hasColorRange(shop)
+                      ? moneyRange(shop.colorRate, shop.colorRateMax) : "Unavailable"} />
                     <Text style={s.cardTitle}>Owner ID</Text>
                     {ownerIdSides.map((side) => (
                       <Pair key={side} label={side === "front" ? "Front of ID" : "Back of ID"} value={shop?.ownerIdPhotos?.some((photo) => photo.side === side) ? "Uploaded" : "Missing"} />
@@ -765,6 +797,7 @@ export function Workspace({
                           value={contact}
                           onChangeText={setContact}
                           keyboardType="phone-pad"
+                          maxLength={24}
                         />
                         <Field
                           label="Business email"
@@ -779,26 +812,10 @@ export function Workspace({
                           onChangeText={setHours}
                         />
                         <Field label="GCash business name" value={gcashName} onChangeText={(value) => edit("gcashName", value)} maxLength={100} />
-                        <Field label="GCash mobile number" value={gcashMobile} onChangeText={(value) => edit("gcashMobile", value)} keyboardType="number-pad" maxLength={11} />
+                        <Field label="GCash mobile number" value={gcashMobile} onChangeText={(value) => edit("gcashMobile", value)} keyboardType="phone-pad" maxLength={24} />
                         <Text style={s.small}>Required for bookings. Customers use these details to pay your shop before printing.</Text>
-                        <View style={{ flexDirection: "row", gap: 16 }}>
-                          <View style={{ flex: 1 }}>
-                            <Field
-                              label="B&W / page (₱)"
-                              value={mono}
-                              onChangeText={setMono}
-                              keyboardType="decimal-pad"
-                            />
-                          </View>
-                          <View style={{ flex: 1 }}>
-                            <Field
-                              label="Color / page (₱)"
-                              value={color}
-                              onChangeText={setColor}
-                              keyboardType="decimal-pad"
-                            />
-                          </View>
-                        </View>
+                        <Field label="B&W / page (₱)" value={mono} onChangeText={setMono} keyboardType="decimal-pad" />
+                        <ColorRateFields min={color} max={colorMax} setMin={setColor} setMax={setColorMax} />
                         <Button
                           title="Save draft"
                           secondary
@@ -881,7 +898,7 @@ export function Workspace({
                 <Card style={fieldColumn}>
                   <View style={[s.between, { flexWrap: "wrap" }]}>
                     <Text style={s.cardTitle}>Print specifications</Text>
-                    <Pill>{stage(order.status)}</Pill>
+                    <Pill>{order.status === "Awaiting quote" ? paymentLabel(order) : stage(order.status)}</Pill>
                   </View>
                   <Pair
                     label="Pages / copies"
@@ -896,6 +913,7 @@ export function Workspace({
                     label="Paper / color"
                     value={order.settings.paper + " · " + order.settings.color}
                   />
+                  {order.requestedPickupAt && <Pair label="Requested pickup" value={pickupTimeLabel(order.requestedPickupAt)} />}
                   <Pair
                     label="Sides / finishing"
                     value={
@@ -914,7 +932,7 @@ export function Workspace({
                       <Text style={s.body}>{order.notes}</Text>
                     </View>
                   )}
-                  {order.status === "Queued" && approved && !cashUnderReview(order) && !gcashLocked(order) && (
+                  {order.status === "Queued" && approved && !cashUnderReview(order) && !needsGcashVerification(order) && (
                     <Button
                       title="Start printing"
                       disabled={busy}
@@ -926,7 +944,9 @@ export function Workspace({
                   )}
                   <View style={s.rule} />
                   <Text style={s.cardTitle}>Documents</Text>
-                  {gcashLocked(order) && <Text style={s.small}>Files unlock after GCash payment is confirmed.</Text>}
+                  {needsGcashVerification(order) && !isCancelledOrRejected(order) && <Text style={s.small}>
+                    Review the files now. Start printing after you verify the GCash payment.
+                  </Text>}
                   {Platform.OS === "web" && order.status === "Printing" && (
                     <Text style={s.small}>
                       Use the booked paper, copies, color and sides in your
@@ -944,7 +964,9 @@ export function Workspace({
                         key={order._id + ":" + f.upload}
                         style={{ gap: 8, paddingVertical: 6 }}
                       >
-                        <Text style={s.fieldLabel}>{f.name}</Text>
+                        {approved ? <PdfFilePreview id={f.upload} orderId={order._id} name={f.name}>
+                          <Text style={s.fieldLabel}>{f.name}</Text>
+                        </PdfFilePreview> : <Text style={s.fieldLabel}>{f.name}</Text>}
                         {Platform.OS === "web" &&
                           order.status === "Printing" &&
                           approved &&
@@ -962,7 +984,7 @@ export function Workspace({
                               range.
                             </Text>
                           ))}
-                        {approved && !gcashLocked(order) && <OwnerFileDownload
+                        {approved && <OwnerFileDownload
                           orderId={order._id}
                           fileId={f.upload}
                         />}
@@ -992,18 +1014,26 @@ export function Workspace({
                     <Text style={s.cardTitle}>
                       {order.status === "Ready for pickup"
                         ? "Collect at the counter"
-                        : "Payment"}
+                        : order.status === "Awaiting quote" ? "Print quote" : "Payment"}
                     </Text>
                     <Pair
                       label={
-                        isCancelledOrRejected(order)
+                        order.printQuote && !order.printQuote.offeredAt
+                          ? order.printQuote.amountMax === undefined ? "Fixed total" : "Estimated total"
+                          : isCancelledOrRejected(order)
                           ? "Original quoted total"
                           : "Total"
                       }
-                      value={money(order.amount)}
+                      value={orderTotal(order)}
                     />
                     <Pill>{paymentLabel(order)}</Pill>
-                    {approved && order.paymentMethod === "gcash" && !isCancelledOrRejected(order) && (
+                    {approved && order.status === "Awaiting quote" && <ShopPrintQuote key={order._id} order={order} busy={busy} offer={(amount) => void run("offer-quote", async () => {
+                      const updated = await api.request<Order>(`/workspace/orders/${order._id}/quote`, {
+                        method: "POST", body: JSON.stringify({ amount }),
+                      });
+                      app.setOwnerOrders((items) => items.map((item) => item._id === updated._id ? updated : item));
+                    })} />}
+                    {approved && order.paymentMethod === "gcash" && order.status !== "Awaiting quote" && !isCancelledOrRejected(order) && (
                       <ShopGcashPayment key={order._id} order={order} busy={busy}
                         confirm={() => void respondToGcash(order)} dispute={(reason) => void respondToGcash(order, reason)} />
                     )}
@@ -1013,22 +1043,19 @@ export function Workspace({
                         confirming={pending === "payment"} disputing={pending === "dispute"}
                         confirm={() => void respondToCash(order)} dispute={(reason) => void respondToCash(order, reason)} />
                     )}
-                    {isActiveOrder(order) && !gcashLocked(order) && (
+                    {isActiveOrder(order) && !needsGcashVerification(order) && (
                       <Pair label="Pickup code" value={order.pickupCode} />
                     )}
                     {order.status === "Ready for pickup" && !cashUnderReview(order) && (
                       <>
                         {approved &&
                           (order.paymentStatus === "paid" ? (
-                            <Button
-                              title="Mark as collected"
-                              disabled={busy}
-                              loading={pending === "collect"}
-                              onPress={() =>
-                                void run("collect", () =>
-                                  advance(order, "Collected"),
-                                )
-                              }
+                            <PickupConfirmation
+                              order={order} side="shop" busy={busy}
+                              onConfirm={() => void run("collect", async () => {
+                                const updated = await api.request<Order>(`/workspace/orders/${order._id}/confirm-pickup`, { method: "POST" });
+                                app.setOwnerOrders((previous) => previous.map((item) => item._id === updated._id ? updated : item));
+                              })}
                             />
                           ) : (
                             <Button
@@ -1054,6 +1081,9 @@ export function Workspace({
                           ))}
                       </>
                     )}
+                    {order.status === "Collected" && order.pickupConfirmation && <PickupConfirmation
+                      order={order} side="shop" busy={busy} onConfirm={() => {}}
+                    />}
                   </Card>
                   {approved &&
                     !cashUnderReview(order) &&
@@ -1074,7 +1104,7 @@ export function Workspace({
                         />
                       </Card>
                     )}
-                  {order.paymentMethod !== "gcash" && canEndOrder(order) &&
+                  {(order.paymentMethod !== "gcash" || order.status === "Awaiting quote") && canEndOrder(order) &&
                     shop?.registrationStatus === "approved" &&
                     (rejecting?.id === order._id ? (
                       <EndOrderPanel
@@ -1135,6 +1165,8 @@ export function Workspace({
                 </View>
               </View>
             </>
+          ) : view === "Messages" ? (
+            <Messages shop peer={typeof peer === "string" ? peer : undefined} open={messageCustomer} back={() => go("Messages")} />
           ) : view === "Commissions" ? (
             <OwnerCommissions />
           ) : view === "Orders" ? (
@@ -1145,11 +1177,29 @@ export function Workspace({
                   <LinkText onPress={() => go("Shop profile")}>Set up GCash →</LinkText>
                 </Card>
               )}
+              {quoteRequests.length > 0 && (
+                <Card tint>
+                  <Text style={s.cardTitle}>{quoteRequests.length === 1 ? "Print request needs a quote" : `${quoteRequests.length} print requests need quotes`}</Text>
+                  <LinkText onPress={() => router.push({ pathname: "/workspace", params: { id: quoteRequests[0]._id, view: "Orders", fromQueue: "1" } })}>Review next quote request →</LinkText>
+                </Card>
+              )}
               {gcashRequests.length > 0 && (
                 <Card tint>
                   <Text style={s.cardTitle}>{gcashRequests.length === 1 ? "GCash payment awaiting verification" : `${gcashRequests.length} GCash payments awaiting verification`}</Text>
                   <LinkText onPress={() => router.push({ pathname: "/workspace", params: { id: gcashRequests[0]._id, view: "Orders", fromQueue: "1" } })}>Review next GCash payment →</LinkText>
                 </Card>
+              )}
+              {newUnpaidOrder && scope === "Active" && (
+                <MotionReveal>
+                  <Card tint>
+                    <Text accessibilityLiveRegion="polite" style={s.body}>
+                      New order {orderCode(newUnpaidOrder._id)} is awaiting GCash payment.
+                    </Text>
+                    <LinkText onPress={() => router.push({ pathname: "/workspace", params: { id: newUnpaidOrder._id, view: "Orders", fromQueue: "1" } })}>
+                      View new order →
+                    </LinkText>
+                  </Card>
+                </MotionReveal>
               )}
               {cashRequests.length > 0 && (
                 <Card tint>
@@ -1284,8 +1334,8 @@ export function Workspace({
                   </View>
                 )}
                 {orderList.map((o, index) => (
+                  <MotionReveal key={o._id} enabled={app.newOrderIds.has(o._id)}>
                   <Pressable
-                    key={o._id}
                     accessibilityRole="button"
                     accessibilityLabel={"View " + orderCode(o._id)}
                     onPress={() =>
@@ -1315,7 +1365,7 @@ export function Workspace({
                             : ""}
                         </Text>
                         <Text style={[s.small, { flex: 1 }]}>
-                          {money(o.amount)} · {paymentLabel(o)}
+                          {orderTotal(o)} · {paymentLabel(o)}
                         </Text>
                         <View style={{ flex: 1 }}>
                           <Pill
@@ -1356,7 +1406,7 @@ export function Workspace({
                         </Text>
                         <View style={s.between}>
                           <Text style={s.small}>
-                            {money(o.amount)} · {paymentLabel(o)}
+                            {orderTotal(o)} · {paymentLabel(o)}
                           </Text>
                           <Feather
                             name="chevron-right"
@@ -1367,6 +1417,7 @@ export function Workspace({
                       </>
                     )}
                   </Pressable>
+                  </MotionReveal>
                 ))}
                 {!orderList.length && (
                   <View style={{ paddingVertical: 16, gap: 4 }}>
@@ -1435,6 +1486,7 @@ export function Workspace({
                   value={contact}
                   onChangeText={setContact}
                   keyboardType="phone-pad"
+                  maxLength={24}
                 />
                 <Field
                   label="B&W / page (₱)"
@@ -1442,12 +1494,7 @@ export function Workspace({
                   onChangeText={setMono}
                   keyboardType="decimal-pad"
                 />
-                <Field
-                  label="Color / page (₱)"
-                  value={color}
-                  onChangeText={setColor}
-                  keyboardType="decimal-pad"
-                />
+                <ColorRateFields min={color} max={colorMax} setMin={setColor} setMax={setColorMax} />
 
                 <Button
                   title="Save operating settings"
@@ -1455,6 +1502,7 @@ export function Workspace({
                   disabled={busy || form.conflict || !dirty}
                   onPress={() =>
                     void run("settings", async () => {
+                      if (!validPhone(contact)) throw new Error(mobileNumberMessage);
                       let next: Shop;
                       try {
                         next = await api.request<Shop>(
@@ -1465,7 +1513,7 @@ export function Workspace({
                               hours,
                               contact,
                               monoRate: Number(mono),
-                              colorRate: Number(color),
+                              ...colorRates(color, colorMax),
                               open,
                               expectedVersion: form.version,
                             }),

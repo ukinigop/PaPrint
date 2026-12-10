@@ -44,7 +44,8 @@
           "locationWhenInUsePermission": "Allow PaPrint to find printing shops near you."
         }
       ],
-      "@react-native-community/datetimepicker"
+      "@react-native-community/datetimepicker",
+      "expo-web-browser"
     ],
     "scheme": "paprint"
   }

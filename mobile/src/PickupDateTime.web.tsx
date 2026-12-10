@@ -9,19 +9,21 @@ export function PickupDateTime({
   value,
   onChange,
   disabled,
+  label = "Estimated pickup time",
 }: {
   value: string;
   onChange: (value: string) => void;
   disabled: boolean;
+  label?: string;
 }) {
   const s = useStyles();
   const { colors } = useAppearance();
   return (
     <View style={{ gap: 8 }}>
-      <Text style={s.small}>Estimated pickup time</Text>
+      <Text style={s.small}>{label}</Text>
       <input
         type="datetime-local"
-        aria-label="Estimated pickup time"
+        aria-label={label}
         value={value}
         min={toManilaInput(new Date().toISOString())}
         step={60}

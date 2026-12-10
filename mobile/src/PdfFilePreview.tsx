@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from "react";
 import { Modal, Pressable, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
-import { captureSession, loadUploadPreview } from "./api";
+import { captureSession, loadOwnerPrintPdf, loadUploadPreview } from "./api";
 import { StaleSessionError } from "./customerFlow";
 import { MotionButton as Button } from "./motion";
 import { Text } from "./ui";
@@ -11,12 +11,14 @@ import { depths } from "./theme";
 import { Art } from "./design";
 import { PdfCanvas } from "./PdfCanvas";
 
-export function UploadFilePreview({
+export function PdfFilePreview({
   id,
+  orderId,
   name,
   children,
 }: {
   id: string;
+  orderId?: string;
   name: string;
   children: React.ReactNode;
 }) {
@@ -34,13 +36,17 @@ export function UploadFilePreview({
     setAttempt((n) => n + 1);
     setOpen(true);
   }
+  function closePreview() {
+    setOpen(false);
+    setBytes(null);
+  }
   useEffect(() => {
     if (!open) return;
     const current = captureSession();
     let active = true;
     void (async () => {
       try {
-        const blob = await loadUploadPreview(id);
+        const blob = orderId ? await loadOwnerPrintPdf(orderId, id) : await loadUploadPreview(id);
         const data = await blob.arrayBuffer();
         if (!active || !current()) return;
         setBytes(data);
@@ -56,7 +62,7 @@ export function UploadFilePreview({
     return () => {
       active = false;
     };
-  }, [open, id, attempt]);
+  }, [open, id, orderId, attempt]);
   return (
     <>
       <Pressable
@@ -71,7 +77,7 @@ export function UploadFilePreview({
       </Pressable>
       <Modal
         visible={open}
-        onRequestClose={() => setOpen(false)}
+        onRequestClose={closePreview}
         animationType="none"
       >
         <SafeAreaView style={{ flex: 1, backgroundColor: colors.outer }}>
@@ -80,7 +86,7 @@ export function UploadFilePreview({
               <Pressable
                 accessibilityRole="button"
                 accessibilityLabel="Close preview"
-                onPress={() => setOpen(false)}
+                onPress={closePreview}
                 style={{
                   ...depths(colors).small,
                   backgroundColor: colors.surface,
@@ -149,7 +155,7 @@ export function UploadFilePreview({
                       Original document
                     </Text>
                     <Text style={s.small}>
-                      Print settings apply at checkout.
+                      {orderId ? "Use the print settings from the order when printing." : "Print settings apply at checkout."}
                     </Text>
                   </View>
                 </View>

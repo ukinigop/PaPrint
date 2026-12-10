@@ -7,6 +7,7 @@ import type { GcashRecipient, Order, Shop } from "./types";
 import { Text } from "./ui";
 import { PrivatePhoto } from "./OwnerIdPhoto";
 import { saveGcashQr } from "./api";
+import { mobileNumberMessage, validPhone } from "./accountValidation";
 
 export function CustomerGcashPayment({
   order,
@@ -68,7 +69,7 @@ export function CustomerGcashPayment({
               before sending.
             </Text>
           )}
-          <Pair label="Amount" value={money(order.amount)} />
+          <Pair label={order.printQuote?.offeredAt ? "Quoted total" : "Amount"} value={money(order.amount)} />
           <Pair label="Recipient" value={order.gcashRecipient.name} />
           <View style={{ gap: 4 }}>
             <Text style={s.fieldLabel}>GCash mobile number</Text>
@@ -255,10 +256,13 @@ export function ShopGcashSettings({
             label="GCash mobile number"
             value={mobile}
             onChangeText={setMobile}
-            maxLength={11}
-            keyboardType="number-pad"
+            maxLength={24}
+            keyboardType="phone-pad"
             editable={!busy && !shop.acceptsGcash}
           />
+          {!!mobile && !validPhone(mobile) && (
+            <Text style={s.small}>{mobileNumberMessage}</Text>
+          )}
         </>
       )}
       <GcashQrUpload
@@ -280,7 +284,7 @@ export function ShopGcashSettings({
           (enabled &&
             (!shop.gcashQr ||
               name.trim().length < 2 ||
-              !/^09\d{9}$/.test(mobile)))
+              !validPhone(mobile)))
         }
         onPress={() => save(enabled ? { name: name.trim(), mobile } : null)}
       />

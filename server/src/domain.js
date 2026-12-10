@@ -18,7 +18,15 @@ export const bookingSchema = z.object({
   requestKey: z.string().uuid(),
   paymentMethod: z.enum(["pickup", "gcash"]).default("pickup"),
   expectedAmount: z.number().nonnegative().optional(),
+  expectedAmountMax: z.number().nonnegative().optional(),
+  requestedPickupAt: z.iso.datetime({ offset: true }).optional(),
 });
+export const printTotal = (pages, copies, rate, multiplier) =>
+  Math.round(pages * copies * rate * multiplier * 100) / 100;
+
+export const printRate = z.number().min(0.01).max(1000).refine((amount) =>
+  Math.abs(amount * 100 - Math.round(amount * 100)) < 1e-8);
+
 export function price(shop, files, settings) {
   const total = files.reduce((sum, f) => sum + f.pages, 0);
   let pages = total;
@@ -40,12 +48,16 @@ export function price(shop, files, settings) {
   }
   const rate = settings.color === "Color" ? shop.colorRate : shop.monoRate;
   const paperMultiplier = settings.paper === "Legal" ? 1.25 : 1;
+  const rateMax = settings.color === "Color" && shop.colorRateMax > rate ? shop.colorRateMax : undefined;
   return {
     pages,
     rate,
     paperMultiplier,
-    amount:
-      Math.round(pages * settings.copies * rate * paperMultiplier * 100) / 100,
+    amount: printTotal(pages, settings.copies, rate, paperMultiplier),
+    ...(rateMax === undefined ? {} : {
+      rateMax,
+      amountMax: printTotal(pages, settings.copies, rateMax, paperMultiplier),
+    }),
   };
 }
 export const nextStatus = {

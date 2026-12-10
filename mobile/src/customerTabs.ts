@@ -1,10 +1,10 @@
-export const customerTabs = ["Print", "Shops", "Orders", "Profile"] as const;
+export const customerTabs = ["Print", "Shops", "Orders", "Messages"] as const;
 export type CustomerTab = (typeof customerTabs)[number];
 export const customerTabRoutes = {
   Print: "/home",
   Shops: "/shops",
   Orders: "/orders",
-  Profile: "/profile",
+  Messages: "/messages",
 } as const;
 const pathTabs: Readonly<Record<string, CustomerTab>> = {
   "/home": "Print",
@@ -12,7 +12,8 @@ const pathTabs: Readonly<Record<string, CustomerTab>> = {
   "/shop": "Shops",
   "/orders": "Orders",
   "/order": "Orders",
-  "/profile": "Profile",
+  "/messages": "Messages",
+  "/conversation": "Messages",
 };
 export function tabForPath(path: string): CustomerTab | null {
   return pathTabs[path.replace(/\/+$/, "") || "/"] || null;

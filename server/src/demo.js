@@ -8,6 +8,8 @@ import { createApp } from "./app.js";
 import { seedShops } from "./models.js";
 import { seedDemoOwner, demoOwner } from "./demo-owner.js";
 import { startCashSweep } from "./cash-confirmations.js";
+import { startPickupSweep } from "./pickup-confirmations.js";
+import { googleLoginSettings } from "./google-login.js";
 const directory = path.resolve("uploads");
 await mkdir(path.join(directory, "demo-db"), { recursive: true });
 const secretFile = path.join(directory, ".demo-secret");
@@ -33,6 +35,7 @@ const app = createApp({
   shopPin: process.env.SHOP_PIN || "2468",
   uploadDir: directory,
   corsOrigin: process.env.CORS_ORIGIN,
+  google: googleLoginSettings(),
 });
 const server = app.listen(4000, "0.0.0.0", () => {
   console.log("Local demo database for admin promotion: " + mongo.getUri());
@@ -49,8 +52,10 @@ const server = app.listen(4000, "0.0.0.0", () => {
   );
 });
 const stopCashSweep = startCashSweep();
+const pickupSweep = startPickupSweep();
 async function stop() {
   stopCashSweep();
+  clearInterval(pickupSweep);
   server.close();
   await mongoose.disconnect();
   await mongo.stop({ doCleanup: false });

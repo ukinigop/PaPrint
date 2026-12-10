@@ -23,6 +23,7 @@ const account = async (name, accountType = "customer") =>
         accountType,
         email: `${name.toLowerCase()}@example.test`,
         password: "test-password-12345",
+        phone: "09123456789",
       })
       .expect(201)
   ).body;
@@ -35,6 +36,8 @@ before(async () => {
     secret: "cash-test-signing-secret-at-least-32-characters",
     cronSecret,
     fileStorage: gridFsStorage(),
+    checkEmailDomain: async () => true,
+    allowCustomerPasswordAuth: true,
     pushSender: async (message) => {
       pushes.push(message);
     },
@@ -247,7 +250,7 @@ test("the private Vercel schedule handles a valid dispatch and the orders API ca
         },
       }),
     );
-    assert.deepEqual(await result.json(), { finalized: 1 });
+    assert.deepEqual(await result.json(), { finalized: 1, completedPickups: 0 });
     assert.equal((await Order.findById(scheduled.id)).status, "Collected");
   } finally {
     if (originalUri === undefined) delete process.env.MONGODB_URI;

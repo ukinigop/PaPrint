@@ -7,6 +7,7 @@ test("customer navigation selects the matching tab on detail routes and hides on
   assert.equal(tabForPath("/shop"), "Shops");
   assert.equal(tabForPath("/shops/"), "Shops");
   assert.equal(tabForPath("/order"), "Orders");
+  assert.equal(tabForPath("/conversation"), "Messages");
   for (const path of [
     "/",
     "/login",
@@ -16,6 +17,7 @@ test("customer navigation selects the matching tab on detail routes and hides on
     "/review",
     "/gcash",
     "/workspace",
+    "/profile",
     "/admin",
   ])
     assert.equal(tabForPath(path), null);

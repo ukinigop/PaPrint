@@ -1,3 +1,4 @@
+import { fromManilaInput } from "./pickupEstimate";
 import type { Order, PrintFile, Settings, Shop } from "./types";
 
 export const defaults: Settings = {
@@ -13,6 +14,7 @@ export type Draft = {
   files: PrintFile[];
   settings: Settings;
   notes: string;
+  pickupTime?: string;
   requestKey: string;
 };
 export function emptyDraft(): Draft {
@@ -50,8 +52,9 @@ export async function placeBooking(
   amount: number,
   request: (body: string) => Promise<Order>,
   paymentMethod: "pickup" | "gcash" = draft.shop?.acceptsGcash ? "gcash" : "pickup",
+  amountMax?: number,
 ): Promise<
-  { order: Order; amount?: never } | { amount: number; order?: never }
+  { order: Order; amount?: never } | { amount: number; amountMax?: number; order?: never }
 > {
   try {
     const order = await request(
@@ -63,13 +66,15 @@ export async function placeBooking(
         requestKey: draft.requestKey,
         paymentMethod,
         expectedAmount: amount,
+        expectedAmountMax: amountMax,
+        requestedPickupAt: fromManilaInput(draft.pickupTime ?? "") ?? undefined,
       }),
     );
     return { order };
   } catch (error) {
-    const changed = error as Error & { code?: string; amount?: number };
+    const changed = error as Error & { code?: string; amount?: number; amountMax?: number | null };
     if (changed.code === "PRICE_CHANGED" && typeof changed.amount === "number")
-      return { amount: changed.amount };
+      return { amount: changed.amount, ...(typeof changed.amountMax === "number" ? { amountMax: changed.amountMax } : {}) };
     throw error;
   }
 }
@@ -95,8 +100,10 @@ export function createSessionScope() {
 
 export type Quote = {
   amount: number;
+  amountMax?: number;
   pages: number;
   rate?: number;
+  rateMax?: number;
   paperMultiplier?: number;
 };
 export type QuoteState = {

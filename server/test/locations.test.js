@@ -19,6 +19,8 @@ before(async () => {
     allowLegacyCashBookings: true,
     secret: "location-tests-secret-at-least-32-characters",
     uploadDir: "unused",
+    checkEmailDomain: async () => true,
+    allowCustomerPasswordAuth: true,
   });
   async function account(name, accountType) {
     return (
@@ -28,6 +30,7 @@ before(async () => {
           name,
           email: `${name}@location.test`,
           password: "LocationTest123!",
+          phone: "09123456789",
           accountType,
         })
         .expect(201)

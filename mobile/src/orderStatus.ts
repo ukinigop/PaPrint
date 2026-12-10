@@ -2,7 +2,7 @@ import type { Order } from "./types";
 export const isCancelledOrRejected = (order: Pick<Order, "status">) =>
   order.status === "Cancelled" || order.status === "Rejected";
 export const isActiveOrder = (order: Pick<Order, "status">) =>
-  ["Awaiting payment", "Queued", "Printing", "Ready for pickup"].includes(order.status);
+  ["Awaiting quote", "Awaiting payment", "Queued", "Printing", "Ready for pickup"].includes(order.status);
 export const isTerminalOrder = (order: Pick<Order, "status">) =>
   order.status === "Collected" || isCancelledOrRejected(order);
 export const cashUnderReview = (order: Pick<Order, "cashConfirmation">) =>
@@ -11,17 +11,19 @@ export const cashUnderReview = (order: Pick<Order, "cashConfirmation">) =>
 export const canEndOrder = (
   order: Pick<Order, "status" | "paymentStatus" | "cashConfirmation" | "gcashPayment">,
 ) =>
-  (order.status === "Queued" || order.status === "Awaiting payment") &&
+  (order.status === "Queued" || order.status === "Awaiting payment" || order.status === "Awaiting quote") &&
   (order.paymentStatus || "unpaid") === "unpaid" &&
   !cashUnderReview(order) &&
   order.gcashPayment?.state !== "pending" && order.gcashPayment?.state !== "disputed";
-export const gcashLocked = (order: Pick<Order, "paymentMethod" | "paymentStatus">) =>
+export const needsGcashVerification = (order: Pick<Order, "paymentMethod" | "paymentStatus">) =>
   order.paymentMethod === "gcash" && order.paymentStatus !== "paid";
 export const paymentLabel = (
   order: Pick<Order, "status" | "paymentStatus" | "cashConfirmation" | "paymentMethod" | "gcashPayment">,
 ) =>
   isCancelledOrRejected(order)
     ? "No payment due"
+    : order.status === "Awaiting quote"
+      ? "Awaiting shop quote"
     : order.paymentStatus === "paid"
       ? "Paid"
       : order.cashConfirmation?.state === "pending"
@@ -32,4 +34,4 @@ export const paymentLabel = (
             ? "Awaiting GCash verification"
             : order.gcashPayment?.state === "dismissed"
               ? "GCash reference needs attention"
-              : gcashLocked(order) ? "Awaiting GCash payment" : "Due on pickup";
+              : needsGcashVerification(order) ? "Awaiting GCash payment" : "Due on pickup";

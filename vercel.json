@@ -12,6 +12,10 @@
     "api/cash-confirmation-sweep.js": {
       "maxDuration": 30,
       "experimentalTriggers": [{ "type": "schedule/v1beta" }]
+    },
+    "api/pickup-completion.js": {
+      "maxDuration": 30,
+      "experimentalTriggers": [{ "type": "queue/v2beta", "topic": "paprint-pickups" }]
     }
   },
   "schedules": {

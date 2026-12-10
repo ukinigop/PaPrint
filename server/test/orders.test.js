@@ -31,7 +31,12 @@ let mongo,
   key;
 const delivered = [];
 const auth = (token) => ({ Authorization: `Bearer ${token}` });
-const createApp = (options) => createCurrentApp({ ...options, allowLegacyCashBookings: true });
+const createApp = (options) => createCurrentApp({
+  checkEmailDomain: async () => true,
+  allowCustomerPasswordAuth: true,
+  ...options,
+  allowLegacyCashBookings: true,
+});
 const photoFixture = (background) =>
   sharp({ create: { width: 120, height: 80, channels: 3, background } })
     .png()
@@ -429,7 +434,7 @@ test("Vercel entry point connects to MongoDB and serves API routes", async () =>
     const entry = express();
     entry.use(hostedHandler);
     await request(entry).get("/api/health").expect(200, { ok: true });
-    await Shop.updateOne({ _id: shop._id }, { acceptsGcash: true, gcashRecipient: { name: "Test Shop", mobile: "09123456789" }, gcashQr: { path: "test-checkout-qr" } });
+    await Shop.updateOne({ _id: shop._id }, { colorRateMax: shop.colorRate + 5, acceptsGcash: true, gcashRecipient: { name: "Test Shop", mobile: "09123456789" }, gcashQr: { path: "test-checkout-qr" } });
     const config = await request(entry).get("/api/config").expect(200);
     assert.equal(config.body.maxUploadBytes, 25 * 1024 * 1024);
     assert.equal(config.body.maxDirectUploadBytes, 3 * 1024 * 1024);
@@ -451,14 +456,16 @@ test("Vercel entry point connects to MongoDB and serves API routes", async () =>
         fileIds: [uploaded.body[0]._id],
         requestKey: randomUUID(),
         paymentMethod: "gcash",
+        requestedPickupAt: new Date(Date.now() + 3_600_000).toISOString(),
       })
       .expect(201);
+    assert.equal(booked.body.status, "Awaiting quote");
     await request(entry)
       .get(`/api/orders/${booked.body._id}/files/${uploaded.body[0]._id}`)
       .set(auth(shopToken))
-      .expect(409);
+      .expect(200);
   } finally {
-    await Shop.updateOne({ _id: shop._id }, { $unset: { acceptsGcash: 1, gcashRecipient: 1, gcashQr: 1 } });
+    await Shop.updateOne({ _id: shop._id }, { $unset: { colorRateMax: 1, acceptsGcash: 1, gcashRecipient: 1, gcashQr: 1 } });
     for (const [name, value] of Object.entries(original)) {
       if (value === undefined) delete process.env[name];
       else process.env[name] = value;
@@ -471,11 +478,11 @@ test("email accounts hash passwords, validate credentials, and persist preferenc
   const password = "A-test-password-1234";
   await request(app)
     .post("/api/auth/signup")
-    .send({ name: "Test Person", email, password: "short" })
+    .send({ name: "Test Person", email, password: "short", phone: "09123456789" })
     .expect(400);
   const created = await request(app)
     .post("/api/auth/signup")
-    .send({ name: "Test Person", email, password })
+    .send({ name: "Test Person", email, password, phone: "09123456789" })
     .expect(201);
   assert.equal(created.body.user.email, email);
   assert.equal(created.body.passwordHash, undefined);
@@ -484,7 +491,7 @@ test("email accounts hash passwords, validate credentials, and persist preferenc
   assert.match(stored.passwordHash, /^[a-f0-9]{32}:[a-f0-9]{128}$/);
   await request(app)
     .post("/api/auth/signup")
-    .send({ name: "Duplicate", email: email.toUpperCase(), password })
+    .send({ name: "Duplicate", email: email.toUpperCase(), password, phone: "09123456789" })
     .expect(409);
   await request(app)
     .post("/api/auth/login")
@@ -520,7 +527,7 @@ test("email accounts hash passwords, validate credentials, and persist preferenc
   assert.equal(restored.body.passwordHash, undefined);
 });
 
-test("supplied account phone numbers require exactly eleven digits on signup and profile edits", async () => {
+test("account mobile numbers must be valid Philippine numbers and are stored in local format", async () => {
   const phoneApp = createApp({
     secret: "phone-test-secret-with-at-least-32-characters",
     uploadDir: folder,
@@ -531,24 +538,27 @@ test("supplied account phone numbers require exactly eleven digits on signup and
     password: "Phone-test-password-123",
   };
   for (const phone of [
+    undefined,
     "",
     "09123",
     "091234567890",
     "0912345678x",
-    "+639123456789",
-    "09123 456789",
+    "12345678901",
+    "09000000000",
+    "08123456789",
+    "+1 415 555 2671",
     9123456789,
   ]) {
     const rejected = await request(phoneApp)
       .post("/api/auth/signup")
       .send({ ...account, phone })
       .expect(400);
-    assert.match(rejected.body.message, /11-digit/);
+    assert.match(rejected.body.message, /Philippine mobile number/);
   }
   assert.equal(await User.countDocuments({ email: account.email }), 0);
   const created = await request(phoneApp)
     .post("/api/auth/signup")
-    .send({ ...account, phone: "09123456789" })
+    .send({ ...account, phone: "+63 912 345 6789" })
     .expect(201);
   assert.equal(created.body.user.phone, "09123456789");
   for (const phone of ["", "123", "091234567890", "abcdefghijk"]) {
@@ -566,7 +576,7 @@ test("supplied account phone numbers require exactly eleven digits on signup and
   const updated = await request(phoneApp)
     .patch("/api/auth/me")
     .set(auth(created.body.token))
-    .send({ phone: "09987654321" })
+    .send({ phone: "0998-765-4321" })
     .expect(200);
   assert.equal(updated.body.phone, "09987654321");
   await request(phoneApp)
@@ -575,13 +585,74 @@ test("supplied account phone numbers require exactly eleven digits on signup and
     .expect(200);
 });
 
+test("signup and shop registration reject mail domains that cannot receive email", async () => {
+  const checked = [];
+  const validationApp = createCurrentApp({
+    secret: "contact-test-secret-with-at-least-32-characters",
+    uploadDir: folder,
+    checkEmailDomain: async (email) => {
+      checked.push(email);
+      if (email.endsWith("@unavailable.test")) throw new Error("DNS timeout");
+      return email.endsWith("@receives-mail.test");
+    },
+  });
+  const account = {
+    name: "Contact Test",
+    password: "Contact-test-password-123",
+    phone: "09123456789",
+    accountType: "owner",
+  };
+  const signup = (email) =>
+    request(validationApp).post("/api/auth/signup").send({ ...account, email });
+  await signup("owner@").expect(400);
+  await signup("owner@example-.com").expect(400);
+  await signup(`owner@${"a".repeat(64)}.com`).expect(400);
+  assert.deepEqual(checked, []);
+  await signup("owner@no-mail.test").expect(400);
+  await signup("owner@unavailable.test").expect(503);
+  assert.equal(await User.countDocuments({ email: "owner@no-mail.test" }), 0);
+  const created = await signup(" OWNER@RECEIVES-MAIL.TEST ").expect(201);
+  assert.equal(created.body.user.email, "owner@receives-mail.test");
+  const draft = {
+    name: "Contact Test Prints",
+    representative: account.name,
+    address: "Naga City",
+    contact: "+63 917 123 4567",
+    hours: "8 AM–5 PM",
+    monoRate: 2,
+    colorRate: 8,
+    gcashRecipient: { name: "Contact Test Prints", mobile: account.phone },
+  };
+  const save = (email, changes = {}) =>
+    request(validationApp)
+      .put("/api/workspace")
+      .set(auth(created.body.token))
+      .send({ ...draft, email, ...changes });
+  await save("shop@no-mail.test").expect(400);
+  await save("shop@receives-mail.test", { contact: "12345678901" }).expect(400);
+  await save("shop@receives-mail.test", {
+    gcashRecipient: { ...draft.gcashRecipient, mobile: "09000000000" },
+  }).expect(400);
+  assert.equal(await Shop.countDocuments({ owner: created.body.user.id }), 0);
+  const saved = await save(" SHOP@RECEIVES-MAIL.TEST ").expect(200);
+  assert.equal(saved.body.contact, "09171234567");
+  assert.equal(saved.body.email, "shop@receives-mail.test");
+  assert.deepEqual(checked, [
+    "owner@no-mail.test",
+    "owner@unavailable.test",
+    "owner@receives-mail.test",
+    "shop@no-mail.test",
+    "shop@receives-mail.test",
+  ]);
+});
+
 test("account orders survive new logins, stay private, and revoked tokens cannot renew as guests", async () => {
   const email = `owner-${randomUUID()}@example.test`;
   const password = "Another-test-password-123";
   const first = (
     await request(app)
       .post("/api/auth/signup")
-      .send({ name: "Account Owner", email, password })
+      .send({ name: "Account Owner", email, password, phone: "09123456789" })
       .expect(201)
   ).body;
   const second = (
@@ -597,6 +668,7 @@ test("account orders survive new logins, stay private, and revoked tokens cannot
         name: "Other Account",
         email: `other-${randomUUID()}@example.test`,
         password,
+        phone: "09123456789",
       })
       .expect(201)
   ).body;
@@ -749,6 +821,7 @@ test("owner registrations stay private and cannot self-approve", async () => {
     await request(app).post("/api/auth/signup").send({
       name: "Another Owner",
       email: "another-owner@example.test",
+      phone: "09123456789",
       password: "A-safe-preview-password",
       accountType: "owner",
     })
@@ -994,6 +1067,7 @@ test("admin promotion is explicit, revokes sessions and cannot elevate owners or
     .send({
       name: "Intruder",
       email: "intruder@example.test",
+      phone: "09123456789",
       password: "Strong-password-123",
       accountType: "admin",
     })
@@ -1003,6 +1077,7 @@ test("admin promotion is explicit, revokes sessions and cannot elevate owners or
     .send({
       name: "Reviewer",
       email: "reviewer@example.test",
+      phone: "09123456789",
       password: "Strong-password-123",
     })
     .expect(201);
@@ -1042,6 +1117,7 @@ test("partner rejection, private owner ID photo replacement, resubmission and ap
     .send({
       name: "Pilot Owner",
       email: "pilot-owner@example.test",
+      phone: "09123456789",
       password: "Strong-password-123",
       accountType: "owner",
     })
@@ -1382,6 +1458,7 @@ test("public save counts count each account once and change when a shop is unsav
       .send({
         name: "Shop saver",
         email: `saver-${randomUUID()}@example.test`,
+        phone: "09123456789",
         password: "ShopSaver123!",
         accountType: "customer",
       })
@@ -1423,6 +1500,7 @@ test("operating settings use atomic versions to reject stale and racing saves", 
       .send({
         name: "Concurrent Owner",
         email: "concurrent-owner@example.test",
+        phone: "09123456789",
         password: "Strong-password-123",
         accountType: "owner",
       })
@@ -1491,6 +1569,7 @@ test("registration submission refuses details changed after review", async () =>
       .send({
         name: "Review Owner",
         email: "review-owner@example.test",
+        phone: "09123456789",
         password: "Strong-password-123",
         accountType: "owner",
       })

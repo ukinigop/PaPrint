@@ -31,6 +31,7 @@ function useAppState() {
   const [shops, setShops] = useState<Shop[]>([]);
   const [orders, setOrders] = useState<Order[]>([]);
   const [workspace, storeWorkspace] = useState<Shop | null>(null);
+  const [workspaceReady, setWorkspaceReady] = useState(false);
   const setWorkspace = useCallback(
     (next: React.SetStateAction<Shop | null>) => {
       storeWorkspace((previous) =>
@@ -43,6 +44,11 @@ function useAppState() {
     [],
   );
   const [ownerOrders, setOwnerOrders] = useState<Order[]>([]);
+  const [newOrderIds, setNewOrderIds] = useState<ReadonlySet<string>>(() => new Set());
+  const seenOwnerOrders = useRef<Map<string, Order["status"]> | null>(null);
+  const ownerOrdersRevision = useRef(0);
+  const arrivalsTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const restoreRequest = useRef<Promise<Account | null> | null>(null);
   const [maxUploadBytes, setMaxUploadBytes] = useState(3 * 1024 * 1024);
   const [maxDirectUploadBytes, setMaxDirectUploadBytes] = useState(3 * 1024 * 1024);
   const [draft, setDraft] = useState<Draft>(emptyDraft);
@@ -67,7 +73,12 @@ function useAppState() {
         setShops([]);
         setOrders([]);
         setOwnerOrders([]);
+        setNewOrderIds(new Set());
+        clearTimeout(arrivalsTimer.current);
+        seenOwnerOrders.current = null;
+        ownerOrdersRevision.current++;
         setWorkspace(null);
+        setWorkspaceReady(false);
         setDraft(emptyDraft());
         setNotificationMessage("");
         seen.current.clear();
@@ -81,8 +92,22 @@ function useAppState() {
   );
   useEffect(() => {
     let active = true;
-    api
-      .restoreAccount()
+    const restore = async () => {
+      if (Platform.OS === "web" && typeof window !== "undefined") {
+        const url = new URL(window.location.href);
+        const google = url.searchParams.get("google");
+        if (google) {
+          url.searchParams.delete("google");
+          window.history.replaceState(window.history.state, "", url);
+          if (google === "complete") return api.finishGoogleSignIn();
+          if (google === "email") throw new Error("Use a Gmail or Google Workspace account to continue.");
+          if (google !== "cancelled") throw new Error("Google sign-in did not finish. Try again.");
+        }
+      }
+      return api.restoreAccount();
+    };
+    restoreRequest.current ??= restore();
+    restoreRequest.current
       .then((u) => {
         if (active) {
           const recovered = u
@@ -111,11 +136,12 @@ function useAppState() {
     if (!restoring && user && userRef.current?.id === user.id)
       tabDraftCache.write(user.id, api.baseUrl, draft);
   }, [draft, user, restoring]);
-  async function refresh(force = false, background = false) {
+  async function refresh(force = false, background = false, ownerOnly = false) {
     const currentUser = userRef.current;
     if (
       !currentUser ||
       currentUser.accountType === "admin" ||
+      currentUser.needsProfile ||
       (polling.current && !force)
     )
       return;
@@ -128,6 +154,35 @@ function useAppState() {
       userRef.current?.id === currentUser.id &&
       revision === refreshRevision.current;
     try {
+      if (currentUser.accountType === "owner") {
+        const orderRevision = ownerOrdersRevision.current;
+        const snapshot = await api.request<{ shop: Shop | null; orders: Order[] }>("/workspace/live");
+        if (!current()) return;
+        setWorkspace(snapshot.shop);
+        if (orderRevision === ownerOrdersRevision.current) {
+          const previous = seenOwnerOrders.current;
+          const arrivals = new Set<string>();
+          if (previous) {
+            for (const order of snapshot.orders) {
+              const earlier = previous.get(order._id);
+              if (!earlier || (earlier === "Awaiting payment" && order.status === "Queued"))
+                arrivals.add(order._id);
+            }
+          }
+          seenOwnerOrders.current = new Map(snapshot.orders.map((order) => [order._id, order.status]));
+          if (arrivals.size) {
+            clearTimeout(arrivalsTimer.current);
+            setNewOrderIds(arrivals);
+            arrivalsTimer.current = setTimeout(() => setNewOrderIds(new Set()), 8000);
+          }
+          setOwnerOrders(snapshot.orders);
+        }
+        setWorkspaceReady(true);
+        if (ownerOnly) {
+          setRefreshError("");
+          return;
+        }
+      }
       const [list, history, config] = await Promise.all([
         api.request<Shop[]>("/shops"),
         api.request<Order[]>("/orders"),
@@ -138,16 +193,6 @@ function useAppState() {
       setOrders(history);
       setMaxUploadBytes(config.maxUploadBytes);
       setMaxDirectUploadBytes(config.maxDirectUploadBytes ?? config.maxUploadBytes);
-      if (currentUser.accountType === "owner") {
-        const shop = await api.request<Shop | null>("/workspace");
-        if (!current()) return;
-        setWorkspace(shop);
-        const queue = shop
-          ? await api.request<Order[]>("/workspace/orders")
-          : [];
-        if (!current()) return;
-        setOwnerOrders(queue);
-      }
       if (Platform.OS !== "web") {
         const N = await import("expo-notifications");
         const permitted = (await N.getPermissionsAsync()).granted;
@@ -195,23 +240,36 @@ function useAppState() {
     }
   }
   useEffect(() => {
-    if (!user || user.accountType === "admin") return;
+    if (!user || user.accountType === "admin" || user.needsProfile) return;
     const update = () => {
-      if (AppState.currentState === "active") void refresh(false, true);
+      if (AppState.currentState === "active" &&
+          (Platform.OS !== "web" || typeof document === "undefined" || !document.hidden))
+        void refresh(false, true);
     };
     const initial = setTimeout(() => {
       void refresh();
     }, 0);
     const timer = setInterval(update, 8000);
+    const ownerTimer = user.accountType === "owner"
+      ? setInterval(() => {
+          if (AppState.currentState === "active" &&
+              (Platform.OS !== "web" || typeof document === "undefined" || !document.hidden))
+            void refresh(false, true, true);
+        }, 3000)
+      : undefined;
     const sub = AppState.addEventListener("change", update);
+    if (Platform.OS === "web") document.addEventListener("visibilitychange", update);
     return () => {
       clearTimeout(initial);
       clearInterval(timer);
+      clearInterval(ownerTimer);
       sub.remove();
+      if (Platform.OS === "web") document.removeEventListener("visibilitychange", update);
+      clearTimeout(arrivalsTimer.current);
     };
     // Refresh follows account identity; data updates do not restart the poller.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [user?.id]);
+  }, [user?.id, user?.needsProfile]);
   async function signOut() {
     setUser(null);
     await api.signOut();
@@ -354,9 +412,15 @@ function useAppState() {
     orders,
     setOrders: scopedSetter(setOrders),
     workspace,
+    workspaceReady,
     setWorkspace: scopedSetter(setWorkspace),
     ownerOrders,
-    setOwnerOrders: scopedSetter(setOwnerOrders),
+    newOrderIds,
+    setOwnerOrders: (next: React.SetStateAction<Order[]>) => {
+      if (!bookingCurrent() || userRef.current?.id !== bookingAccount) return;
+      ownerOrdersRevision.current++;
+      scopedSetter(setOwnerOrders)(next);
+    },
     refresh,
     maxUploadBytes,
     maxDirectUploadBytes,

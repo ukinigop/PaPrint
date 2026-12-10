@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { Order } from "./models.js";
 import { publicShop } from "./fulfillment.js";
+import { philippineMobile } from "./contact-validation.js";
 
 const fail = (status, message) => Object.assign(new Error(message), { status });
 const validId = /^[a-f\d]{24}$/i;
@@ -13,10 +14,7 @@ const reason = z.string().trim().min(1).max(500);
 export const gcashRecipientSchema = z
   .object({
     name: z.string().trim().min(2).max(100),
-    mobile: z
-      .string()
-      .trim()
-      .regex(/^09\d{9}$/),
+    mobile: philippineMobile,
   })
   .strict();
 

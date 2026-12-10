@@ -11,6 +11,7 @@ import sharp from "sharp";
 import { createApp } from "../src/app.js";
 import { Order, Shop, User } from "../src/models.js";
 import { gridFsStorage } from "../src/storage.js";
+import { finalizeDuePickups } from "../src/pickup-confirmations.js";
 
 const secret = "gcash-test-signing-secret-at-least-32-characters";
 const recipient = { name: "Partner Prints", mobile: "09123456789" };
@@ -19,6 +20,7 @@ const qrFixture = fileURLToPath(
 );
 const auth = (account) => ({ Authorization: `Bearer ${account.token}` });
 let mongo, app, shop, owner, customer, stranger, admin, applicant, upload;
+const pickupJobs = [];
 
 before(async () => {
   mongo = await MongoMemoryServer.create();
@@ -27,6 +29,9 @@ before(async () => {
   app = createApp({
     secret,
     fileStorage: gridFsStorage(),
+    checkEmailDomain: async () => true,
+    allowCustomerPasswordAuth: true,
+    schedulePickup: async (id, deadline) => pickupJobs.push({ id, deadline }),
     enableLegacyShopAccess: true,
   });
   async function account(name, accountType = "customer") {
@@ -38,6 +43,7 @@ before(async () => {
           accountType,
           email: `${name}@example.test`,
           password: "test-password-12345",
+          phone: "09123456789",
         })
         .expect(201)
     ).body;
@@ -83,6 +89,7 @@ const booking = (method = "gcash") => ({
   fileIds: [upload._id],
   requestKey: randomUUID(),
   paymentMethod: method,
+  requestedPickupAt: new Date(Date.now() + 60 * 60_000).toISOString(),
   settings: {
     paper: "A4",
     color: "Black & white",
@@ -91,13 +98,15 @@ const booking = (method = "gcash") => ({
   },
 });
 async function book() {
-  return (
+  const order = (
     await request(app)
       .post("/api/orders")
       .set(auth(customer))
       .send(booking())
       .expect(201)
   ).body;
+  return (await request(app).post(`${shopRoute(order)}/quote`).set(auth(owner))
+    .send({ amount: order.amount }).expect(200)).body;
 }
 const shopRoute = (order) => `/api/workspace/orders/${order._id}`;
 const report = (order, reference, account = customer) =>
@@ -110,6 +119,76 @@ const review = (order, reference, decision = "confirm", reason) =>
     .post(`${shopRoute(order)}/gcash-review`)
     .set(auth(owner))
     .send({ reference, decision, reason });
+
+const readyOrder = (overrides = {}) => Order.create({
+  customer: customer.user.id, shop: shop.id, requestKey: randomUUID(),
+  status: "Ready for pickup", paymentMethod: "gcash", paymentStatus: "paid",
+  paidAt: new Date(), readyAt: new Date(), ...overrides,
+});
+const customerPickup = (order, account = customer) =>
+  request(app).post(`/api/orders/${order.id}/confirm-pickup`).set(auth(account));
+const shopPickup = (order, account = owner) =>
+  request(app).post(`/api/workspace/orders/${order.id}/confirm-pickup`).set(auth(account));
+
+test("pickup requires an assigned participant and a ready, paid order; both confirmations complete it immediately", async () => {
+  const order = await readyOrder();
+  const unpaid = await readyOrder({ paymentStatus: "unpaid" });
+  await customerPickup(unpaid).expect(409);
+  await customerPickup(order, stranger).expect(404);
+  await shopPickup(order, stranger).expect(403);
+  await request(app).patch(`/api/workspace/orders/${order.id}/status`)
+    .set(auth(owner)).send({ status: "Collected" }).expect(409);
+  const first = (await customerPickup(order).expect(200)).body;
+  assert.equal(first.status, "Ready for pickup");
+  assert.equal(pickupJobs.at(-1).id, order.id);
+  const deadline = new Date(first.pickupConfirmation.completeAfter);
+  assert.equal(+deadline - +new Date(first.pickupConfirmation.customerAt), 30 * 60_000);
+  const retry = (await customerPickup(order).expect(200)).body;
+  assert.deepEqual(retry.pickupConfirmation, first.pickupConfirmation);
+  assert.equal(await finalizeDuePickups({ _id: order._id }, new Date(+deadline - 1)), 0);
+  const completed = (await shopPickup(order).expect(200)).body;
+  assert.equal(completed.status, "Collected");
+  assert.equal(completed.pickupConfirmation.completedBy, "both");
+  assert.ok(completed.pickupConfirmation.shopAt);
+  assert.equal(completed.paidAt, order.paidAt.toISOString());
+  assert.equal(await finalizeDuePickups({ _id: order._id }, deadline), 0);
+  const simultaneous = await readyOrder();
+  await Promise.all([customerPickup(simultaneous).expect(200), shopPickup(simultaneous).expect(200)]);
+  const paired = await Order.findById(simultaneous.id);
+  assert.equal(paired.status, "Collected");
+  assert.equal(paired.pickupConfirmation.completedBy, "both");
+});
+
+test("shop-first pickup completes at the deadline and due updates appear in both order feeds", async () => {
+  const order = await readyOrder();
+  const first = (await shopPickup(order).expect(200)).body;
+  assert.equal(first.status, "Ready for pickup");
+  assert.ok(first.pickupConfirmation.shopAt);
+  const deadline = new Date(first.pickupConfirmation.completeAfter);
+  const beforeDeadline = await finalizeDuePickups({ _id: order._id }, new Date(+deadline - 1));
+  assert.equal(beforeDeadline, 0);
+  const updates = await Promise.all([
+    finalizeDuePickups({ _id: order._id }, deadline),
+    finalizeDuePickups({ _id: order._id }, deadline),
+  ]);
+  assert.deepEqual(updates.sort(), [0, 1]);
+  const completed = (await customerPickup(order).expect(200)).body;
+  assert.equal(completed.pickupConfirmation.completedAt, deadline.toISOString());
+  assert.equal(completed.pickupConfirmation.completedBy, "timeout");
+  assert.equal(completed.pickupConfirmation.customerAt, undefined);
+  const neither = await readyOrder();
+  assert.equal(await finalizeDuePickups({ _id: neither._id }, deadline), 0);
+  const overdue = await readyOrder({
+    pickupConfirmation: { customerAt: new Date(Date.now() - 2_000_000), completeAfter: new Date(Date.now() - 200_000) },
+  });
+  const wrongWorkspace = await request(app).get("/api/workspace/live").set(auth(applicant)).expect(200);
+  assert.deepEqual(wrongWorkspace.body.orders, []);
+  const workspace = await request(app).get("/api/workspace/live").set(auth(owner)).expect(200);
+  assert.equal(workspace.body.shop._id, shop.id);
+  assert.equal(workspace.body.orders.find(({ _id }) => _id === overdue.id).status, "Collected");
+  const customerOrders = await request(app).get("/api/orders").set(auth(customer)).expect(200);
+  assert.equal(customerOrders.body.find(({ _id }) => _id === overdue.id).status, "Collected");
+});
 
 test("applications require the GCash business account and readable QR, and new bookings require GCash", async () => {
   const application = {
@@ -239,7 +318,7 @@ test("applications require the GCash business account and readable QR, and new b
     .expect(409);
 });
 
-test("only the assigned shop can verify a payment and unlock the PDF and commission atomically", async () => {
+test("the assigned shop can review files before payment and verification records the commission atomically", async () => {
   const order = await book();
   assert.equal(order.status, "Awaiting payment");
   assert.deepEqual(order.gcashRecipient, recipient);
@@ -305,11 +384,11 @@ test("only the assigned shop can verify a payment and unlock the PDF and commiss
   await request(app)
     .get(shopRoute(order) + pdf)
     .set(auth(owner))
-    .expect(409);
+    .expect(200);
   await request(app)
     .get(`/api/orders/${order._id}${pdf}`)
     .set(auth(legacy))
-    .expect(409);
+    .expect(200);
   await request(app)
     .get(`/api/orders/${order._id}${pdf}`)
     .set(auth(customer))
@@ -332,7 +411,7 @@ test("only the assigned shop can verify a payment and unlock the PDF and commiss
   await request(app)
     .get(shopRoute(order) + pdf)
     .set(auth(owner))
-    .expect(409);
+    .expect(200);
   await request(app)
     .post(`/api/orders/${order._id}/cancel`)
     .set(auth(customer))
@@ -376,8 +455,9 @@ test("only the assigned shop can verify a payment and unlock the PDF and commiss
   await report(duplicate, reference).expect(200);
   await review(duplicate, reference).expect(409);
   await request(app)
-    .get(shopRoute(duplicate) + pdf)
+    .patch(`${shopRoute(duplicate)}/status`)
     .set(auth(owner))
+    .send({ status: "Printing" })
     .expect(409);
 });
 
@@ -415,8 +495,9 @@ test("an admin can see pending and disputed references, and dismiss or confirm t
     })
     .expect(200);
   await request(app)
-    .get(`${shopRoute(order)}/files/${upload._id}`)
+    .patch(`${shopRoute(order)}/status`)
     .set(auth(owner))
+    .send({ status: "Printing" })
     .expect(409);
   const corrected = "1234567890012";
   await report(order, corrected).expect(200);

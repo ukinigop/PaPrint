@@ -6,15 +6,12 @@ export const publicShop = {
   select: "-documents -ownerIdPhotos -photos.path -email -owner -reviews -rejectionReason -locationRequest -locationReviews -gcashRecipient -gcashQr",
 };
 const fail = (status, message) => Object.assign(new Error(message), { status });
-export function requireShopFileAccess(order) {
-  if (order.paymentMethod === "gcash" && order.paymentStatus !== "paid")
-    throw fail(409, "Confirm the GCash payment before opening these files.");
-}
 export async function advanceOrder(shopId, id, status, notifyPickup) {
   if (!/^[a-f\d]{24}$/i.test(id)) throw fail(400, "Invalid order.");
   const order = await Order.findOne({ _id: id, shop: shopId });
   if (!order) throw fail(404, "Order not found.");
-  requireShopFileAccess(order);
+  if (order.paymentMethod === "gcash" && order.paymentStatus !== "paid")
+    throw fail(409, "Verify the GCash payment before printing.");
   if (
     typeof status !== "string" ||
     !Object.hasOwn(nextStatus, order.status) ||
@@ -23,6 +20,8 @@ export async function advanceOrder(shopId, id, status, notifyPickup) {
     throw fail(409, "Order changed. Refresh and try again.");
   if (status === "Collected" && order.paymentStatus !== "paid")
     throw fail(409, "Confirm pickup payment before marking collected.");
+  if (status === "Collected" && order.paymentMethod === "gcash")
+    throw fail(409, "Use Confirm pickup to record the handoff.");
   const change = { status };
   if (status === "Ready for pickup")
     Object.assign(change, { readyAt: new Date(), pushState: "pending" });
@@ -32,7 +31,7 @@ export async function advanceOrder(shopId, id, status, notifyPickup) {
       shop: shopId,
       status: order.status,
       "cashConfirmation.state": { $nin: unresolvedCashStates },
-      ...(status === "Collected" ? { paymentStatus: "paid" } : {}),
+      ...(status === "Collected" || order.paymentMethod === "gcash" ? { paymentStatus: "paid" } : {}),
     },
     change,
     { new: true },
@@ -68,7 +67,9 @@ export async function endOrder({
     {
       _id: id,
       ...scope,
-      status: status === "Cancelled" ? { $in: ["Queued", "Awaiting payment"] } : "Queued",
+      status: { $in: status === "Cancelled"
+        ? ["Queued", "Awaiting payment", "Awaiting quote"]
+        : ["Queued", "Awaiting quote"] },
       "cashConfirmation.state": { $nin: unresolvedCashStates },
       "gcashPayment.state": { $nin: ["pending", "disputed"] },
       $or: [{ paymentStatus: "unpaid" }, { paymentStatus: { $exists: false } }],

@@ -4,7 +4,6 @@ import {
   advanceOrder,
   endOrder,
   publicShop,
-  requireShopFileAccess,
 } from "./fulfillment.js";
 import { gcashRecipientSchema, reviewGcashPayment } from "./gcash-payments.js";
 import { safeRegistration } from "./admin.js";
@@ -13,7 +12,16 @@ import { coordinatesSchema, locationSchema } from "./shop-location.js";
 import { commissionStatement } from "./commissions.js";
 import { hasOwnerIdPhotos, installWorkspacePhotos } from "./shop-photos.js";
 import { sendPrivatePdf } from "./storage.js";
+import {
+  contactEmail,
+  mobileNumberMessage,
+  philippineMobile,
+  requireMailDomain,
+} from "./contact-validation.js";
 import { confirmShopCash, disputeCashPickup, finalizeDueCash } from "./cash-confirmations.js";
+import { confirmPickup, finalizeDuePickups } from "./pickup-confirmations.js";
+import { printRate } from "./domain.js";
+import { offerPrintQuote } from "./print-quotes.js";
 const fail = (status, message) => Object.assign(new Error(message), { status });
 
 const schema = z
@@ -22,17 +30,20 @@ const schema = z
     representative: z.string().trim().min(2).max(80),
     address: z.string().trim().min(5).max(250),
     coordinates: coordinatesSchema.optional(),
-    contact: z.string().trim().min(7).max(20),
-    email: z.string().trim().email().max(254),
+    contact: philippineMobile,
+    email: contactEmail,
     hours: z.string().trim().min(3).max(80),
     monoRate: z.number().positive().max(1000),
-    colorRate: z.number().positive().max(1000),
+    colorRate: printRate,
+    colorRateMax: printRate.nullable().optional(),
     gcashRecipient: gcashRecipientSchema.optional(),
   })
   .strict();
+const validColorRange = ({ colorRate, colorRateMax }) => colorRateMax == null || colorRateMax > colorRate;
+const colorRangeError = { message: "The maximum color price must be higher than the minimum.", path: ["colorRateMax"] };
 export function installWorkspace(
   app,
-  { auth, fileStorage, notifyPickup, allowLegacyCashBookings },
+  { auth, fileStorage, notifyPickup, allowLegacyCashBookings, checkEmailDomain, schedulePickup },
 ) {
   const owner = async (req, res, next) => {
     if (
@@ -79,11 +90,20 @@ export function installWorkspace(
     res.json(safe(req.shop)),
   );
   app.put("/api/workspace", auth, owner, editable, async (req, res) => {
-    const parsed = schema.safeParse(req.body);
-    if (!parsed.success)
+    const parsed = schema.refine(validColorRange, colorRangeError).safeParse(req.body);
+    if (!parsed.success) {
+      const field = parsed.error.issues[0].path[0];
+      if (field === "contact") throw fail(400, mobileNumberMessage);
+      if (field === "email") throw fail(400, "Enter a valid business email address.");
+      if (field === "colorRateMax") throw fail(400, colorRangeError.message);
+      if (field === "gcashRecipient")
+        throw fail(400, "Enter your shop’s GCash business name and a valid Philippine mobile number.");
       throw fail(400, "Fill in the business details and valid printing rates.");
+    }
     if (!allowLegacyCashBookings && !parsed.data.gcashRecipient)
       throw fail(400, "Enter your shop’s GCash recipient name and mobile number.");
+    if (!validColorRange({ ...parsed.data, colorRateMax: parsed.data.colorRateMax === undefined ? req.shop?.colorRateMax : parsed.data.colorRateMax }))
+      throw fail(400, colorRangeError.message);
     if (
       req.shop &&
       !["draft", "rejected"].includes(req.shop.registrationStatus)
@@ -92,6 +112,8 @@ export function installWorkspace(
         409,
         "Submitted registrations cannot be edited while under review.",
       );
+    if (parsed.data.email !== req.shop?.email)
+      await requireMailDomain(parsed.data.email, checkEmailDomain);
     if (req.shop) {
       Object.assign(req.shop, parsed.data, { acceptsGcash: Boolean(parsed.data.gcashRecipient) });
       if (!parsed.data.gcashRecipient) req.shop.gcashRecipient = undefined;
@@ -119,21 +141,26 @@ export function installWorkspace(
     editable,
     async (req, res) => {
       const parsed = schema
-        .pick({ hours: true, contact: true, monoRate: true, colorRate: true })
+        .pick({ hours: true, contact: true, monoRate: true, colorRate: true, colorRateMax: true })
         .extend({
           open: z.boolean(),
           expectedVersion: z.number().int().nonnegative().optional(),
         })
         .strict()
+        .refine(validColorRange, colorRangeError)
         .safeParse(req.body);
       if (!parsed.success)
         throw fail(
           400,
-          "Enter valid operating hours, contact, rates and map coordinates.",
+          parsed.error.issues.some((issue) => issue.path[0] === "contact") ? mobileNumberMessage
+            : parsed.error.issues.some((issue) => issue.path[0] === "colorRateMax") ? colorRangeError.message
+              : "Enter valid operating hours and printing rates.",
         );
       if (parsed.data.open && !allowLegacyCashBookings && (!req.shop.acceptsGcash || !req.shop.gcashQr?.path))
         throw fail(409, "Enable GCash in your shop profile before opening for bookings.");
       const { expectedVersion, ...settings } = parsed.data;
+      if (!validColorRange({ ...settings, colorRateMax: settings.colorRateMax === undefined ? req.shop.colorRateMax : settings.colorRateMax }))
+        throw fail(400, colorRangeError.message);
       const updated = await Shop.findOneAndUpdate(
         {
           _id: req.shop.id,
@@ -164,7 +191,7 @@ export function installWorkspace(
       expectedVersion: z.number().int().nonnegative(),
     }).strict().safeParse(req.body);
     if (!parsed.success)
-      throw fail(400, "Enter the GCash recipient name and an 11-digit mobile number starting with 09.");
+      throw fail(400, "Enter the GCash recipient name and a valid Philippine mobile number.");
     const { recipient, expectedVersion } = parsed.data;
     if (recipient && !req.shop.gcashQr?.path)
       throw fail(409, "Upload your GCash business QR before enabling payments.");
@@ -300,7 +327,24 @@ export function installWorkspace(
   app.get("/api/workspace/orders", auth, owner, registered, async (req, res) => {
     const scope = { shop: req.shop.id };
     await finalizeDueCash(scope);
+    await finalizeDuePickups(scope);
     res.set("Cache-Control", "private, no-store").json(await Order.find(scope).sort({ createdAt: -1 }).populate(publicShop));
+  });
+  app.get("/api/workspace/live", auth, owner, async (req, res) => {
+    const shop = req.shop;
+    let orders = [];
+    if (shop?.registrationStatus === "approved") {
+      const scope = { shop: shop.id };
+      await Promise.all([finalizeDueCash(scope), finalizeDuePickups(scope)]);
+      orders = await Order.find(scope).sort({ createdAt: -1 }).populate(publicShop);
+    }
+    res.set("Cache-Control", "private, no-store").json({ shop: safe(shop), orders });
+  });
+  app.post("/api/workspace/orders/:id/confirm-pickup", auth, owner, registered, approved, async (req, res) => {
+    res.json(await confirmPickup(req.params.id, { shop: req.shop.id }, "shop", schedulePickup));
+  });
+  app.post("/api/workspace/orders/:id/quote", auth, owner, registered, approved, async (req, res) => {
+    res.json(await offerPrintQuote(req.params.id, req.shop.id, req.body));
   });
   app.patch(
     "/api/workspace/orders/:id/pickup-estimate",
@@ -440,7 +484,6 @@ export function installWorkspace(
         !order.files.some((f) => String(f.upload) === req.params.fileId)
       )
         throw fail(404, "File not found.");
-      requireShopFileAccess(order);
       const file = await Upload.findById(req.params.fileId);
       if (!file) throw fail(404, "File not found.");
       await sendPrivatePdf(res, fileStorage, file);

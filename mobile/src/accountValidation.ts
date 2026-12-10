@@ -6,16 +6,20 @@ export const passwordRequirements = (password: string) => [
   },
 ];
 
-export const phoneDigits = (value: string) =>
-  value.replace(/[^0-9]/g, "").slice(0, 11);
-export const validPhone = (value: string) => /^[0-9]{11}$/.test(value);
+export const mobileNumberMessage =
+  "Enter a valid Philippine mobile number, like 09171234567.";
+export const validPhone = (value: string) =>
+  /^(?:0|\+?63)[89]\d{9}$/.test(value.trim().replace(/[ ().-]/g, ""));
+
+export const validEmail = (value: string) =>
+  /^[^\s@]+@[^\s@.]+(?:\.[^\s@.]+)+$/.test(value.trim());
 
 export function signupValidation(
   phone: string,
   password: string,
   confirmation: string,
 ) {
-  if (!validPhone(phone)) return "Enter an 11-digit mobile number.";
+  if (!validPhone(phone)) return mobileNumberMessage;
   if (!passwordRequirements(password).every((rule) => rule.met))
     return "Use a password of 10–128 characters.";
   if (!confirmation) return "Please confirm your password.";

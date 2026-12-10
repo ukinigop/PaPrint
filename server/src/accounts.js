@@ -4,24 +4,29 @@ import jwt from "jsonwebtoken";
 import rateLimit from "express-rate-limit";
 import { z } from "zod";
 import { User, AccountSession, Device } from "./models.js";
+import {
+  contactEmail,
+  emailAddress,
+  mobileNumberMessage,
+  philippineMobile,
+  requireMailDomain,
+} from "./contact-validation.js";
+import { installGoogleLogin } from "./google-login.js";
 
 const scrypt = promisify(deriveKey);
 const fail = (status, message) => Object.assign(new Error(message), { status });
-const email = z.string().trim().toLowerCase().email().max(254);
 const password = z.string().min(10).max(128);
-const phone = z
-  .string()
-  .regex(/^[0-9]{11}$/, "Enter an 11-digit mobile number.");
 const name = z.string().trim().min(1).max(80);
 const profile = (user) => ({
   id: user.id,
   email: user.email,
-  name: user.name,
+  name: user.name || "",
   phone: user.phone || "",
   accountType: user.accountType || "customer",
   savedShops: (user.savedShops || []).map(String),
   defaultPaper: user.defaultPaper,
   reducedMotion: user.reducedMotion,
+  ...(user.googleSubject && !user.profileCompletedAt ? { needsProfile: true } : {}),
 });
 
 export async function passwordHash(password) {
@@ -36,7 +41,7 @@ async function matches(password, stored) {
 }
 // A fixed dummy hash keeps unknown-email and wrong-password work comparable.
 const dummyHash = passwordHash(randomBytes(32).toString("hex"));
-export function installAccounts(app, { secret, auth, customer }) {
+export function installAccounts(app, { secret, auth, customer, checkEmailDomain, google, allowCustomerPasswordAuth }) {
   const limit = rateLimit({
     windowMs: 15 * 60_000,
     limit: 20,
@@ -51,12 +56,23 @@ export function installAccounts(app, { secret, auth, customer }) {
       expiresAt: new Date(Date.now() + 30 * 86400000),
     });
     const token = jwt.sign(
-      { id: user.id, role: "customer", account: true, sid: session.id },
+      {
+        id: user.id, role: "customer", account: true, sid: session.id,
+        ...(user.googleSubject && !user.profileCompletedAt ? { onboarding: true } : {}),
+      },
       secret,
       { expiresIn: "30d", algorithm: "HS256" },
     );
     res.json({ token, user: profile(user) });
   };
+  installGoogleLogin(app, {
+    secret, google, issue,
+    limit: rateLimit({
+      windowMs: 15 * 60_000,
+      limit: 90,
+      message: { message: "Too many Google sign-in requests. Try again in 15 minutes." },
+    }),
+  });
   const accountOnly = (req, res, next) =>
     req.user.account
       ? next()
@@ -64,29 +80,30 @@ export function installAccounts(app, { secret, auth, customer }) {
   app.post("/api/auth/signup", limit, async (req, res) => {
     const parsed = z
       .object({
-        email,
+        email: contactEmail,
         password,
         name,
-        // Omitted phone remains compatible with older API clients; supplied values are strict.
-        phone: phone.optional(),
+        phone: philippineMobile,
         accountType: z.enum(["customer", "owner"]).default("customer"),
       })
       .safeParse(req.body);
-    if (!parsed.success)
-      throw fail(
-        400,
-        parsed.error.issues.some((issue) => issue.path[0] === "phone")
-          ? "Enter an 11-digit mobile number."
-          : "Enter your name, a valid email, and a password of 10–128 characters.",
-      );
-    await User.init();
+    if (!parsed.success) {
+      const field = parsed.error.issues[0].path[0];
+      if (field === "email") throw fail(400, "Enter a valid email address.");
+      if (field === "phone") throw fail(400, mobileNumberMessage);
+      throw fail(400, "Enter your name and a password of 10–128 characters.");
+    }
     const data = parsed.data;
+    if (data.accountType === "customer" && !allowCustomerPasswordAuth)
+      throw fail(403, "Use Continue with Google to create a customer account.");
+    await requireMailDomain(data.email, checkEmailDomain);
+    await User.init();
     let user;
     try {
       user = await User.create({
         email: data.email,
         name: data.name,
-        phone: data.phone || "",
+        phone: data.phone,
         accountType: data.accountType,
         passwordHash: await passwordHash(data.password),
       });
@@ -102,7 +119,7 @@ export function installAccounts(app, { secret, auth, customer }) {
   });
   app.post("/api/auth/login", limit, async (req, res) => {
     const parsed = z
-      .object({ email, password: z.string().min(1).max(128) })
+      .object({ email: emailAddress, password: z.string().min(1).max(128) })
       .safeParse(req.body);
     if (!parsed.success) throw fail(401, "Email or password is incorrect.");
     const user = await User.findOne({ email: parsed.data.email }).select(
@@ -113,6 +130,8 @@ export function installAccounts(app, { secret, auth, customer }) {
       user?.passwordHash || (await dummyHash),
     );
     if (!user || !valid) throw fail(401, "Email or password is incorrect.");
+    if (user.accountType === "customer" && !allowCustomerPasswordAuth)
+      throw fail(403, "Use Continue with Google to sign in as a customer.");
     await issue(user, res);
   });
   app.get("/api/auth/me", auth, customer, accountOnly, async (req, res) => {
@@ -126,7 +145,7 @@ export function installAccounts(app, { secret, auth, customer }) {
         name: name.optional(),
         defaultPaper: z.enum(["A4", "Letter", "Legal"]).optional(),
         reducedMotion: z.boolean().optional(),
-        phone: phone.optional(),
+        phone: philippineMobile.optional(),
         savedShops: z
           .array(z.string().regex(/^[a-f\d]{24}$/i))
           .max(100)
@@ -138,12 +157,17 @@ export function installAccounts(app, { secret, auth, customer }) {
       !parsed.success &&
       parsed.error.issues.some((issue) => issue.path[0] === "phone")
     )
-      throw fail(400, "Enter an 11-digit mobile number.");
+      throw fail(400, mobileNumberMessage);
     if (!parsed.success || !Object.keys(parsed.data).length)
       throw fail(400, "Check your profile settings and try again.");
+    const updating = await User.findById(req.user.id).select("googleSubject profileCompletedAt");
+    if (!updating) throw fail(401, "Please sign in again.");
+    const needsProfile = updating.googleSubject && !updating.profileCompletedAt;
+    if (needsProfile && (!parsed.data.name || !parsed.data.phone))
+      throw fail(400, "Enter your full name and mobile number to finish your profile.");
     const user = await User.findByIdAndUpdate(
       req.user.id,
-      { $set: parsed.data },
+      { $set: { ...parsed.data, ...(needsProfile ? { profileCompletedAt: new Date() } : {}) } },
       { new: true, runValidators: true },
     );
     if (!user) throw fail(401, "Please sign in again.");

@@ -9,6 +9,7 @@ export type OwnerValues = {
   hours: string;
   mono: string;
   color: string;
+  colorMax: string;
   open: boolean;
   latitude: string;
   longitude: string;
@@ -32,6 +33,7 @@ export function ownerSnapshot(shop: Shop | null, user: Account): OwnerForm {
     hours: shop?.hours || "8:00 AM – 6:00 PM",
     mono: String(shop?.monoRate ?? 2),
     color: String(shop?.colorRate ?? 8),
+    colorMax: String(shop?.colorRateMax ?? ""),
     open: Boolean(shop?.open && shop.acceptsGcash),
     latitude: String(shop?.coordinates?.latitude ?? ""),
     longitude: String(shop?.coordinates?.longitude ?? ""),

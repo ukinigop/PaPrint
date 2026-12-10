@@ -4,6 +4,7 @@ export type Account = {
   email: string;
   phone: string;
   accountType: "customer" | "owner" | "admin";
+  needsProfile?: boolean;
   savedShops: string[];
   defaultPaper: "A4" | "Letter" | "Legal";
   reducedMotion: boolean;
@@ -42,6 +43,7 @@ export type Shop = {
   accent: string;
   monoRate: number;
   colorRate: number;
+  colorRateMax?: number | null;
   contact?: string;
   acceptsGcash?: boolean;
   gcashRecipient?: GcashRecipient;
@@ -92,8 +94,15 @@ export type GcashPayment = {
   resolution?: { source: "shop" | "admin"; at: string; reason?: string };
 };
 
+export type PrintQuote = {
+  amountMin: number;
+  amountMax?: number;
+  offeredAt?: string;
+};
+
 export type Order = {
   _id: string;
+  customer: string;
   shop: Shop;
   files: (PrintFile & { upload: string })[];
   settings: Settings;
@@ -102,11 +111,13 @@ export type Order = {
   paymentMethod?: "pickup" | "gcash";
   paymentStatus?: "paid" | "unpaid";
   cashConfirmation?: CashConfirmation;
+  printQuote?: PrintQuote;
   gcashRecipient?: GcashRecipient;
   gcashQr?: { _id: string };
   gcashPayment?: GcashPayment;
   pages: number;
   status:
+    | "Awaiting quote"
     | "Awaiting payment"
     | "Queued"
     | "Printing"
@@ -121,8 +132,16 @@ export type Order = {
     reason: string;
   };
   pickupCode: string;
+  pickupConfirmation?: {
+    customerAt?: string;
+    shopAt?: string;
+    completeAfter?: string;
+    completedAt?: string;
+    completedBy?: "both" | "timeout";
+  };
   createdAt: string;
   readyAt?: string;
+  requestedPickupAt?: string;
   estimatedPickupAt?: string;
   pickupEstimateUpdatedAt?: string;
   pickupEstimateUpdatedBy?: string;

@@ -24,14 +24,15 @@ function persistToken(value: string | null) {
   credentialWrite = credentialWrite.catch(() => {}).then(write);
   return credentialWrite;
 }
-export let baseUrl =
+export const baseUrl = (
   process.env.EXPO_PUBLIC_API_URL ||
   (Platform.OS === "web" &&
   typeof window !== "undefined" &&
   (window.location.port === "8083" ||
     !["localhost", "127.0.0.1"].includes(window.location.hostname))
     ? window.location.origin
-    : "http://localhost:4000");
+    : "http://localhost:4000")
+).replace(/\/+$/, "");
 let token = "";
 let accountSession = false;
 let expired: (() => void) | undefined;
@@ -67,6 +68,15 @@ export async function restoreAccount() {
   await initialize();
   return accountSession ? request<Account>("/auth/me") : null;
 }
+type AccountResult = { token: string; user: Account };
+export async function finishGoogleSignIn(ticket?: string, verifier?: string) {
+  const result = await request<AccountResult>("/auth/google/session", {
+    method: "POST",
+    credentials: "include",
+    body: JSON.stringify({ ticket, verifier }),
+  });
+  return acceptAccount(result);
+}
 export async function signOut() {
   const previousToken = token;
   // Stop old requests immediately; revoke using the captured credentials.
@@ -88,24 +98,16 @@ export async function initialize() {
   ]);
   const accountToken = await savedAccountToken();
   requireCurrent(current);
-  baseUrl = stored[0][1] || baseUrl;
+  const previousServer = stored[0][1];
+  if (previousServer && previousServer.replace(/\/+$/, "") !== baseUrl) {
+    await clearAccount();
+    await AsyncStorage.removeItem("paprint.session");
+    await AsyncStorage.removeItem("paprint.api");
+    return;
+  }
   token = stored[1][1] || "";
   accountSession = !!accountToken;
   if (accountToken) token = accountToken;
-}
-export async function setServer(url: string) {
-  const parsed = new URL(url);
-  if (!["http:", "https:"].includes(parsed.protocol))
-    throw new Error("Use an http:// or https:// server address.");
-  const nextUrl = url.replace(/\/$/, "");
-  const changed = nextUrl !== baseUrl;
-  baseUrl = nextUrl;
-  await AsyncStorage.setItem("paprint.api", baseUrl);
-  if (changed) {
-    await clearAccount();
-    token = "";
-    await AsyncStorage.removeItem("paprint.session");
-  }
 }
 export async function request<T>(
   route: string,
@@ -151,6 +153,7 @@ export async function request<T>(
         status: response.status,
         code: data.code,
         amount: data.amount,
+        amountMax: data.amountMax,
         pages: data.pages,
       });
     }

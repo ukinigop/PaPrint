@@ -83,7 +83,7 @@ $env:EXPO_PUBLIC_API_URL = "http://192.168.1.10:4000"
 npm run mobile
 ```
 
-Scan the terminal QR code with your phone. Allow Node.js on your private network if Windows asks. If the app still has an old server address, open Connection settings on the login screen and enter the same address. localhost on a phone refers to the phone.
+Scan the terminal QR code with your phone. Allow Node.js on your private network if Windows asks. Restart Expo after updating `EXPO_PUBLIC_API_URL`. On a phone, `localhost` refers to the phone itself.
 
 ## Current limits
 
