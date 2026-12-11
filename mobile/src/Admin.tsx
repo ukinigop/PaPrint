@@ -28,6 +28,7 @@ import { OwnerIdPhoto, PrivatePhoto } from "./OwnerIdPhoto";
 import { ownerIdSides } from "./ownerForm";
 import { shopMapUrl, shopHours } from "./shopDiscovery";
 import { ShopPhotosPanel } from "./ShopPhotosPanel";
+import { ShopDetailsEditor, ShopDetailsReviews } from "./ShopDetailsEditor";
 import { pickPhoto } from "./pickPhoto";
 import { hasColorRange, moneyRange } from "./PrintQuote";
 
@@ -179,16 +180,16 @@ function Registrations({
     }
   }
 
-  async function editPhotos(photoId?: string) {
+  async function editPhotos(photoId?: string, cover = false) {
     if (lock.current || !selected) return;
     lock.current = true;
-    setAction(photoId ?? "shop-photo");
+    setAction(cover ? `cover-${photoId}` : photoId ?? "shop-photo");
     setError("");
     const current = api.captureSession();
     const route = `/admin/shops/${selected._id}/photos`;
     try {
       let updated: Shop;
-      if (photoId) updated = await api.request<Shop>(`${route}/${photoId}`, { method: "DELETE" });
+      if (photoId) updated = await api.request<Shop>(`${route}/${photoId}${cover ? "/cover" : ""}`, { method: cover ? "PATCH" : "DELETE" });
       else {
         const asset = await pickPhoto();
         if (!asset || !current()) return;
@@ -436,7 +437,10 @@ function Registrations({
                 {!selected.ownerIdPhotos?.length && <Text style={s.small}>No owner ID photos on file.</Text>}
                 <View style={s.rule} />
                 <ShopPhotosPanel key={selected._id} shop={selected} admin pending={action || null}
-                  onAdd={() => void editPhotos()} onRemove={(photoId) => void editPhotos(photoId)} />
+                  onAdd={() => void editPhotos()} onRemove={(photoId) => void editPhotos(photoId)}
+                  onMakeCover={(photoId) => void editPhotos(photoId, true)} />
+                {selected.registrationStatus !== "submitted" && <ShopDetailsEditor key={`details-${selected._id}`} shop={selected} admin
+                  onSaved={(updated) => { setSelected(updated); setShops((previous) => previous.map((shop) => shop._id === updated._id ? updated : shop)); }} />}
                 <Text style={s.cardTitle}>GCash payment details</Text>
                 <Pair label="Business name" value={selected.gcashRecipient?.name ?? "Missing"} />
                 <Pair label="Mobile number" value={selected.gcashRecipient?.mobile ?? "Missing"} />
@@ -565,7 +569,7 @@ export function Admin({ id, status }: { id: string; status?: string }) {
   const app = useApp();
   const wide = useWindowDimensions().width >= 960;
   const { view, month } = useLocalSearchParams<{ view?: string; month?: string }>();
-  const activeTab = view === "locations" || view === "commissions" || view === "cash-disputes" || view === "gcash-payments" ? view : "registrations";
+  const activeTab = view === "locations" || view === "details" || view === "commissions" || view === "cash-disputes" || view === "gcash-payments" ? view : "registrations";
   const commissions = activeTab === "commissions";
   const filter = filters.find((value) => value === status) ?? "submitted";
   const detailOnly = !wide && !!id && activeTab === "registrations";
@@ -667,6 +671,7 @@ export function Admin({ id, status }: { id: string; status?: string }) {
                 {([
                   ["registrations", "Registrations"],
                   ["locations", "Location changes"],
+                  ["details", "Shop detail changes"],
                   ["commissions", "Commissions"],
                   ["gcash-payments", "GCash payments"],
                   ["cash-disputes", "Cash disputes"],
@@ -721,6 +726,8 @@ export function Admin({ id, status }: { id: string; status?: string }) {
             <PaymentReviews key="gcash" kind="gcash" />
           ) : activeTab === "locations" ? (
             <LocationReviews />
+          ) : activeTab === "details" ? (
+            <ShopDetailsReviews />
           ) : (
             <Registrations
               key={filter + ":" + id}

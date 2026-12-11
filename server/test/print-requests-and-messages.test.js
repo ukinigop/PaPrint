@@ -7,10 +7,10 @@ import { MongoMemoryServer } from "mongodb-memory-server";
 import mongoose from "mongoose";
 import request from "supertest";
 import { createApp } from "../src/app.js";
-import { Order, Shop } from "../src/models.js";
+import { Order, Shop, User } from "../src/models.js";
 import { gridFsStorage } from "../src/storage.js";
 
-let mongo, app, shop, customer, stranger, owner, otherOwner, otherShop, upload;
+let mongo, app, shop, customer, stranger, owner, otherOwner, otherShop, upload, admin;
 const auth = (account) => ({ Authorization: `Bearer ${account.token}` });
 const recipient = { name: "Pilot Prints", mobile: "09123456789" };
 
@@ -39,12 +39,14 @@ before(async () => {
         .expect(201)
     ).body;
   }
-  [customer, stranger, owner, otherOwner] = await Promise.all([
+  [customer, stranger, owner, otherOwner, admin] = await Promise.all([
     signUp("customer", "customer"),
     signUp("stranger", "customer"),
     signUp("owner", "owner"),
     signUp("otherowner", "owner"),
+    signUp("reviewer", "customer"),
   ]);
+  await User.updateOne({ _id: admin.user.id }, { accountType: "admin" });
   const qr = await readFile(
     new URL("./fixtures/gcash-qr.png", import.meta.url),
   );
@@ -353,15 +355,15 @@ test("an assigned shop can review the request before quoting and can print after
   await report().expect(409);
   await start().expect(409);
   await offer(20, otherOwner).expect(404);
-  await offer(30.01).expect(400);
+  await offer(0).expect(400);
   await offer(20.001).expect(400);
   await Shop.updateOne({ _id: shop.id }, { colorRate: 15, colorRateMax: 20 });
-  const sent = (await offer(20).expect(200)).body;
-  assert.equal(sent.amount, 20);
+  const sent = (await offer(42).expect(200)).body;
+  assert.equal(sent.amount, 42);
   assert.equal(sent.status, "Awaiting payment");
   assert.deepEqual(sent.gcashRecipient, recipient);
   assert.equal(
-    (await offer(20).expect(200)).body.printQuote.offeredAt,
+    (await offer(42).expect(200)).body.printQuote.offeredAt,
     sent.printQuote.offeredAt,
   );
   await offer(21).expect(409);
@@ -379,12 +381,12 @@ test("an assigned shop can review the request before quoting and can print after
       .send({ reference, decision: "confirm" })
       .expect(200)
   ).body;
-  assert.equal(paid.amount, 20);
+  assert.equal(paid.amount, 42);
   assert.equal(paid.status, "Queued");
   assert.equal(
     (await Order.findById(order._id).select("+commissionCentavos"))
       .commissionCentavos,
-    100,
+    210,
   );
   await download().expect(200);
   assert.equal((await start().expect(200)).body.status, "Printing");
@@ -406,11 +408,10 @@ test("an assigned shop can review the request before quoting and can print after
       .post(`/api/workspace/orders/${mono._id}/quote`)
       .set(auth(owner))
       .send({ amount });
-  await quoteMono(6).expect(400);
-  assert.equal(
-    (await quoteMono(5).expect(200)).body.status,
-    "Awaiting payment",
-  );
+  const finalized = (await quoteMono(6).expect(200)).body;
+  assert.equal(finalized.status, "Awaiting payment");
+  assert.equal(finalized.amount, 6);
+  assert.equal(finalized.customerName, "customer");
   const operations = {
     hours: "8 AM to 6 PM",
     contact: recipient.mobile,
@@ -424,10 +425,46 @@ test("an assigned shop can review the request before quoting and can print after
       .set(auth(owner))
       .send({ ...operations, colorRateMax });
   await update(14).expect(400);
-  await update(null).expect(200);
+  const pending = (await update(null).expect(200)).body.detailsRequest;
+  await request(app).post(`/api/admin/shops/${shop.id}/details-decision`).set(auth(admin))
+    .send({ requestId: pending.requestId, decision: "approved" }).expect(200);
   await book({
     ...booking,
     requestKey: randomUUID(),
     requestedPickupAt: pickup,
   }).expect(409);
+});
+
+test("owner edits stay private until review, and direct admin edits supersede overlapping requests", async () => {
+  const workspace = () => request(app).get("/api/workspace").set(auth(owner)).expect(200);
+  const stage = (version, changes, account = owner) => request(app).post("/api/workspace/details-request").set(auth(account))
+    .send({ expectedVersion: version, changes });
+  const decide = (requestId, decision, account = admin, reason = "") => request(app)
+    .post(`/api/admin/shops/${shop.id}/details-decision`).set(auth(account)).send({ requestId, decision, reason });
+  const current = (await workspace()).body;
+  await stage(current.__v, { open: false }).expect(400);
+  await stage(current.__v, { name: "Other Shop" }, customer).expect(403);
+  const pending = (await stage(current.__v, { name: "New Prints", hours: "Mon–Fri 8 AM–5 PM" }).expect(201)).body;
+  assert.equal(pending.name, current.name);
+  const publicShop = (await request(app).get("/api/shops").set(auth(customer)).expect(200)).body.find(({ _id }) => _id === current._id);
+  assert.equal(publicShop.detailsRequest, undefined);
+  assert.equal(publicShop.name, current.name);
+  await stage(pending.__v, { name: "Another Name" }).expect(409);
+  await decide(pending.detailsRequest.requestId, "approved", owner).expect(403);
+  const waiting = (await request(app).get("/api/admin/details-requests").set(auth(admin)).expect(200)).body;
+  assert.equal(waiting[0].detailsRequest.changes.name, "New Prints");
+  const approved = (await decide(pending.detailsRequest.requestId, "approved").expect(200)).body;
+  assert.equal(approved.name, "New Prints");
+  assert.equal(approved.hours, "Mon–Fri 8 AM–5 PM");
+  const next = (await stage(approved.__v, { name: "Pending Name" }).expect(201)).body;
+  const direct = (await request(app).patch(`/api/admin/shops/${shop.id}/details`).set(auth(admin))
+    .send({ expectedVersion: next.__v, changes: { name: "Admin Prints", location: { address: "New Street, Naga City", coordinates: { latitude: 13.6, longitude: 123.2 } } } }).expect(200)).body;
+  assert.equal(direct.locationAddress, "New Street, Naga City");
+  assert.equal(direct.name, "Admin Prints");
+  assert.equal(direct.detailsRequest.status, "rejected");
+  await decide(next.detailsRequest.requestId, "approved").expect(409);
+  await Order.updateOne({ shop: shop.id, customer: customer.user.id }, { $unset: { customerName: 1 } });
+  const live = (await request(app).get("/api/workspace/live").set(auth(owner)).expect(200)).body;
+  assert.ok(live.orders.length);
+  assert.ok(live.orders.every((order) => order.customerName === "customer"));
 });

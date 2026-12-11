@@ -83,33 +83,27 @@ export function ShopPrintQuote({
   const quote = order.printQuote;
   if (!quote || order.status !== "Awaiting quote") return null;
   const total = Number(amount);
-  const ranged = quote.amountMax !== undefined;
   const valid =
-    isPrice(amount) &&
-    total >= quote.amountMin &&
-    total <= (quote.amountMax ?? quote.amountMin);
+    isPrice(amount) && Number.isSafeInteger(Math.round(total * 100));
   return (
     <View style={{ gap: 10 }}>
       <Text style={s.small}>
-        {ranged
-          ? "Review the files and enter a final total within the displayed range."
-          : "Review the files and send the fixed total for the requested settings."}
+        Review the files and enter the final amount the customer should pay.
       </Text>
-      {ranged && (
-        <Field
-          label="Final order total (₱)"
-          value={amount}
-          onChangeText={setAmount}
-          keyboardType="decimal-pad"
-          editable={!busy}
-          maxLength={16}
-        />
-      )}
+      <Field
+        label="Final order total (₱)"
+        placeholder={String(quote.amountMin)}
+        value={amount}
+        onChangeText={setAmount}
+        keyboardType="decimal-pad"
+        editable={!busy}
+        maxLength={16}
+      />
       <Button
         title="Send quote"
         loading={busy}
-        disabled={busy || (ranged && !valid)}
-        onPress={() => offer(ranged ? total : quote.amountMin)}
+        disabled={busy || !valid}
+        onPress={() => offer(total)}
       />
     </View>
   );

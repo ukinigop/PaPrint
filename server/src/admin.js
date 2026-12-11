@@ -5,6 +5,7 @@ import { installCommissionAdmin } from "./commissions.js";
 import { installCashReviewAdmin } from "./cash-confirmations.js";
 import { installGcashAdmin } from "./gcash-payments.js";
 import { installShopPhotoEditor, sendGcashQr, sendOwnerIdPhoto } from "./shop-photos.js";
+import { installShopDetailsAdmin, shopPrivateDetails } from "./shop-details.js";
 const fail = (status, message) => Object.assign(new Error(message), { status });
 export const safeRegistration = (shop) =>
   shop && {
@@ -18,7 +19,7 @@ export const safeRegistration = (shop) =>
       size: d.size,
     })),
   };
-export function installAdmin(app, { auth, fileStorage, allowLegacyCashBookings }) {
+export function installAdmin(app, { auth, fileStorage, allowLegacyCashBookings, checkEmailDomain }) {
   const admin = async (req, res, next) => {
     if (
       !req.user.account ||
@@ -33,10 +34,11 @@ export function installAdmin(app, { auth, fileStorage, allowLegacyCashBookings }
   installGcashAdmin(app);
   const registration = async (req, res, next) => {
     if (!/^[a-f\d]{24}$/i.test(req.params.id)) throw fail(400, "Invalid shop.");
-    req.shop = await Shop.findOne({ _id: req.params.id, deletedAt: null }).select("+ownerIdPhotos +photos.path +gcashRecipient +gcashQr");
+    req.shop = await Shop.findOne({ _id: req.params.id, deletedAt: null }).select(`${shopPrivateDetails} +photos.path`);
     if (!req.shop) throw fail(404, "Shop not found.");
     next();
   };
+  installShopDetailsAdmin(app, { registration, safe: safeRegistration, checkEmailDomain });
   installShopPhotoEditor(app, { root: "/api/admin/shops/:id/photos", access: [registration], safe: safeRegistration, fileStorage });
   app.get("/api/admin/shops", async (req, res) => {
     const status = z

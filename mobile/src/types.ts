@@ -11,6 +11,7 @@ export type Account = {
 };
 export type OwnerIdSide = "front" | "back";
 export type GcashRecipient = { name: string; mobile: string };
+export type ShopDetailChanges = Partial<Pick<Shop, "name" | "representative" | "contact" | "email" | "hours" | "monoRate" | "colorRate" | "colorRateMax">>;
 
 export type Shop = {
   _id: string;
@@ -26,6 +27,7 @@ export type Shop = {
     ongoing: number;
   };
   locationAddress?: string;
+  detailsRequest?: { requestId: string; status: "pending" | "approved" | "rejected"; changes: ShopDetailChanges; requestedAt: string; reason?: string };
   locationRequest?: {
     requestId: string;
     address: string;
@@ -103,6 +105,7 @@ export type PrintQuote = {
 export type Order = {
   _id: string;
   customer: string;
+  customerName?: string;
   shop: Shop;
   files: (PrintFile & { upload: string })[];
   settings: Settings;

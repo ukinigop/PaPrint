@@ -77,6 +77,14 @@ export const Shop = model(
         default: undefined,
       },
       locationReviews: [Schema.Types.Mixed],
+      detailsRequest: {
+        type: new Schema({
+          requestId: String, status: { type: String, enum: ["pending", "approved", "rejected"] },
+          changes: Schema.Types.Mixed, requestedAt: Date, reviewedAt: Date,
+          reviewedBy: Schema.Types.ObjectId, reason: String,
+        }, { _id: false }),
+        select: false,
+      },
       distance: String,
       estimate: String,
       rating: Number,
@@ -162,6 +170,7 @@ export const Order = model(
   "Order",
   new Schema({
     customer: { type: String, required: true },
+    customerName: String,
     shop: { type: Schema.Types.ObjectId, ref: "Shop" },
     files: [
       {

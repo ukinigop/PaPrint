@@ -1,5 +1,4 @@
 import { z } from "zod";
-import { parseShopHours } from "../../mobile/src/shopSchedule.mjs";
 import { Shop, User, Order, Upload } from "./models.js";
 import {
   advanceOrder,
@@ -14,30 +13,22 @@ import { commissionStatement } from "./commissions.js";
 import { hasOwnerIdPhotos, installWorkspacePhotos } from "./shop-photos.js";
 import { sendPrivatePdf } from "./storage.js";
 import {
-  contactEmail,
   mobileNumberMessage,
-  philippineMobile,
   requireMailDomain,
 } from "./contact-validation.js";
 import { confirmShopCash, disputeCashPickup, finalizeDueCash } from "./cash-confirmations.js";
 import { confirmPickup, finalizeDuePickups } from "./pickup-confirmations.js";
-import { printRate } from "./domain.js";
 import { offerPrintQuote } from "./print-quotes.js";
+import { changedDetails, detailFields, readDetailsEdit, requestShopDetails, shopPrivateDetails } from "./shop-details.js";
 const fail = (status, message) => Object.assign(new Error(message), { status });
 const hoursMessage = "Enter hours such as 8 AM–6 PM or Mon–Fri 8 AM–6 PM; Sat 9 AM–12 PM.";
 
 const schema = z
   .object({
-    name: z.string().trim().min(2).max(100),
-    representative: z.string().trim().min(2).max(80),
+    ...detailFields,
     address: z.string().trim().min(5).max(250),
     coordinates: coordinatesSchema.optional(),
-    contact: philippineMobile,
-    email: contactEmail,
-    hours: z.string().trim().min(3).max(240).refine((hours) => parseShopHours(hours)?.some(Boolean)),
-    monoRate: z.number().positive().max(1000),
-    colorRate: printRate,
-    colorRateMax: printRate.nullable().optional(),
+    colorRateMax: detailFields.colorRateMax.optional(),
     gcashRecipient: gcashRecipientSchema.optional(),
   })
   .strict();
@@ -53,7 +44,7 @@ export function installWorkspace(
       (await User.findById(req.user.id))?.accountType !== "owner"
     )
       throw fail(403, "A shop owner account is required.");
-    req.shop = await Shop.findOne({ owner: req.user.id }).select("+ownerIdPhotos +photos.path +gcashRecipient +gcashQr");
+    req.shop = await Shop.findOne({ owner: req.user.id }).select(`${shopPrivateDetails} +photos.path`);
     next();
   };
   const registered = (req, res, next) => {
@@ -91,6 +82,11 @@ export function installWorkspace(
   app.get("/api/workspace", auth, owner, (req, res) =>
     res.json(safe(req.shop)),
   );
+  app.post("/api/workspace/details-request", auth, owner, registered, approved, editable, async (req, res) => {
+    const edit = await readDetailsEdit(req.body, req.shop, checkEmailDomain);
+    const next = await requestShopDetails({ ...edit, shop: req.shop, owner: req.user.id });
+    res.status(201).json(safe(next));
+  });
   app.put("/api/workspace", auth, owner, editable, async (req, res) => {
     const parsed = schema.refine(validColorRange, colorRangeError).safeParse(req.body);
     if (!parsed.success) {
@@ -162,30 +158,11 @@ export function installWorkspace(
         );
       if (parsed.data.open && !allowLegacyCashBookings && (!req.shop.acceptsGcash || !req.shop.gcashQr?.path))
         throw fail(409, "Enable GCash in your shop profile before opening for bookings.");
-      const { expectedVersion, ...settings } = parsed.data;
+      const { expectedVersion, open, ...settings } = parsed.data;
       if (!validColorRange({ ...settings, colorRateMax: settings.colorRateMax === undefined ? req.shop.colorRateMax : settings.colorRateMax }))
         throw fail(400, colorRangeError.message);
-      const updated = await Shop.findOneAndUpdate(
-        {
-          _id: req.shop.id,
-          owner: req.user.id,
-          deletedAt: null,
-          registrationStatus: "approved",
-          ...(settings.open && !allowLegacyCashBookings ? { acceptsGcash: true, "gcashQr.path": { $exists: true } } : {}),
-          ...(expectedVersion === undefined
-            ? {}
-            : expectedVersion === 0
-              ? { $or: [{ __v: 0 }, { __v: { $exists: false } }] }
-              : { __v: expectedVersion }),
-        },
-        { $set: settings, $inc: { __v: 1 } },
-        { new: true, runValidators: true },
-      ).select("+gcashRecipient +gcashQr");
-      if (!updated)
-        throw fail(
-          409,
-          "Operating settings changed in another session. Reload the latest settings before saving.",
-        );
+      const updated = await requestShopDetails({ shop: req.shop, owner: req.user.id, changes: changedDetails(req.shop, settings),
+        expectedVersion: expectedVersion ?? req.shop.__v ?? 0, open, requireGcash: !allowLegacyCashBookings });
       res.json(safe(updated));
     },
   );
@@ -200,7 +177,7 @@ export function installWorkspace(
       deletedAt: null,
       ...(expectedVersion === 0 ? { $or: [{ __v: 0 }, { __v: { $exists: false } }] } : { __v: expectedVersion }),
       ...(open && !allowLegacyCashBookings ? { acceptsGcash: true, "gcashQr.path": { $exists: true } } : {}),
-    }, { $set: { open }, $inc: { __v: 1 } }, { new: true }).select("+ownerIdPhotos +gcashRecipient +gcashQr");
+    }, { $set: { open }, $inc: { __v: 1 } }, { new: true }).select(shopPrivateDetails);
     if (!updated) throw fail(409, "Check your shop’s GCash setup and booking status before trying again.");
     res.json(safe(updated));
   });
@@ -231,7 +208,7 @@ export function installWorkspace(
         $inc: { __v: 1 },
       },
       { new: true, runValidators: true },
-    ).select("+ownerIdPhotos +gcashRecipient +gcashQr");
+    ).select(shopPrivateDetails);
     if (!updated) throw fail(409, "Shop settings changed. Refresh before saving your GCash details.");
     res.json(safe(updated));
   });
@@ -267,7 +244,7 @@ export function installWorkspace(
         },
         { $set: { locationRequest }, $inc: { __v: 1 } },
         { new: true },
-      ).select("+gcashRecipient +gcashQr");
+      ).select(shopPrivateDetails);
       if (!updated)
         throw fail(
           409,
@@ -343,11 +320,19 @@ export function installWorkspace(
       res.json(safe(req.shop));
     },
   );
+  async function ordersWithCustomerNames(scope) {
+    const orders = await Order.find(scope).sort({ createdAt: -1 }).populate(publicShop);
+    const ids = [...new Set(orders.map((order) => order.customer).filter((id) => /^[a-f\d]{24}$/i.test(id)))];
+    const accounts = await User.find({ _id: { $in: ids } }).select("name").lean();
+    const names = new Map(accounts.map((account) => [String(account._id), account.name]));
+    return orders.map((order) => ({ ...order.toJSON(), customerName: names.get(order.customer) || order.customerName }));
+  }
+
   app.get("/api/workspace/orders", auth, owner, registered, async (req, res) => {
     const scope = { shop: req.shop.id };
     await finalizeDueCash(scope);
     await finalizeDuePickups(scope);
-    res.set("Cache-Control", "private, no-store").json(await Order.find(scope).sort({ createdAt: -1 }).populate(publicShop));
+    res.set("Cache-Control", "private, no-store").json(await ordersWithCustomerNames(scope));
   });
   app.get("/api/workspace/live", auth, owner, async (req, res) => {
     const shop = req.shop;
@@ -355,7 +340,7 @@ export function installWorkspace(
     if (shop?.registrationStatus === "approved") {
       const scope = { shop: shop.id };
       await Promise.all([finalizeDueCash(scope), finalizeDuePickups(scope)]);
-      orders = await Order.find(scope).sort({ createdAt: -1 }).populate(publicShop);
+      orders = await ordersWithCustomerNames(scope);
     }
     res.set("Cache-Control", "private, no-store").json({ shop: safe(shop), orders });
   });

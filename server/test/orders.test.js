@@ -1283,6 +1283,11 @@ test("partner rejection, private owner ID photo replacement, resubmission and ap
 });
 
 test("operating controls preserve identity, historical totals, file order and require renewed price confirmation", async () => {
+  const admin = (await request(app).post("/api/auth/login").send({
+    email: "reviewer@example.test", password: "Strong-password-123",
+  }).expect(200)).body.token;
+  const approveDetails = (shop) => request(app).post(`/api/admin/shops/${shop._id}/details-decision`)
+    .set(auth(admin)).send({ requestId: shop.detailsRequest.requestId, decision: "approved" }).expect(200);
   const owner = (
     await request(app).post("/api/auth/login").send({
       email: "pilot-owner@example.test",
@@ -1349,11 +1354,12 @@ test("operating controls preserve identity, historical totals, file order and re
     .set(auth(owner))
     .send({ ...operations, monoRate: -1 })
     .expect(400);
-  await request(app)
+  const initialSettings = (await request(app)
     .patch("/api/workspace/operations")
     .set(auth(owner))
     .send(operations)
-    .expect(200);
+    .expect(200)).body;
+  if (initialSettings.detailsRequest?.status === "pending") await approveDetails(initialSettings);
   const publicPilot = (
     await request(app).get("/api/shops").set(auth(customer))
   ).body.find((s) => s._id === pilot.id);
@@ -1374,11 +1380,13 @@ test("operating controls preserve identity, historical totals, file order and re
   );
   assert.equal(created.pages, 2);
   assert.equal(created.amount, 4);
-  await request(app)
+  const revised = (await request(app)
     .patch("/api/workspace/operations")
     .set(auth(owner))
     .send({ ...operations, monoRate: 3 })
-    .expect(200);
+    .expect(200)).body;
+  assert.equal(revised.monoRate, 2);
+  await approveDetails(revised);
   await request(app)
     .post("/api/quote")
     .set(auth(customer))
@@ -1409,7 +1417,7 @@ test("operating controls preserve identity, historical totals, file order and re
   await request(app)
     .patch("/api/workspace/operations")
     .set(auth(owner))
-    .send({ ...operations, open: false })
+    .send({ ...operations, monoRate: 3, open: false })
     .expect(200);
   await request(app)
     .post("/api/orders")
@@ -1542,7 +1550,8 @@ test("operating settings use atomic versions to reject stale and racing saves", 
   assert.deepEqual(results.map((r) => r.status).sort(), [200, 409]);
   const winner = results.find((r) => r.status === 200).body;
   const stored = await Shop.findById(partner.id);
-  assert.equal(stored.monoRate, winner.monoRate);
+  assert.equal(stored.monoRate, 2);
+  assert.ok([3, 4].includes(winner.detailsRequest.changes.monoRate));
   assert.equal(stored.__v, initial.__v + 1);
   await request(app)
     .patch("/api/workspace/operations")
@@ -1553,7 +1562,7 @@ test("operating settings use atomic versions to reject stale and racing saves", 
   await request(app)
     .patch("/api/workspace/operations")
     .set(auth(account.token))
-    .send({ ...settings, expectedVersion: winner.__v, open: false })
+    .send({ ...settings, monoRate: 2, expectedVersion: winner.__v, open: false })
     .expect(200);
   assert.equal((await Shop.findById(partner.id)).open, false);
 });
@@ -1976,6 +1985,10 @@ test("shop gallery uses approved public JPEGs and keeps owner IDs private", asyn
   await request(media).get(`${editor}/${adminPhoto._id}`).set(auth(owner)).expect(403);
   await request(media).get(`${editor}/${adminPhoto._id}`).set(auth(admin)).expect(200).expect("Cache-Control", "private, no-store");
   await request(media).get(`${path}/${adminPhoto._id}`).expect(200);
+  const reordered = (await request(media).patch(`/api/workspace/photos/${adminPhoto._id}/cover`).set(auth(owner)).expect(200)).body;
+  assert.deepEqual(reordered.photos, [adminPhoto, second]);
+  const adminCover = (await request(media).patch(`${editor}/${second._id}/cover`).set(auth(admin)).expect(200)).body;
+  assert.deepEqual(adminCover.photos, [second, adminPhoto]);
   const deleted = (await request(media).delete(`${editor}/${second._id}`).set(auth(admin)).expect(200)).body;
   assert.deepEqual(deleted.photos, [adminPhoto]);
   await request(media).get(`${path}/${second._id}`).expect(404);

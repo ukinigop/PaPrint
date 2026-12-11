@@ -14,12 +14,14 @@ export function ShopPhotosPanel({
   pending,
   onAdd,
   onRemove,
+  onMakeCover,
   admin = false,
 }: {
   shop: Shop;
   pending: string | null;
   onAdd: () => void;
   onRemove: (photoId: string) => void;
+  onMakeCover: (photoId: string) => void;
   admin?: boolean;
 }) {
   const s = useStyles();
@@ -46,6 +48,8 @@ export function ShopPhotosPanel({
               <Text style={s.small}>
                 {index === 0 ? "Cover photo" : `Photo ${index + 1}`}
               </Text>
+              {index > 0 && <Button title="Make cover" secondary disabled={!!pending}
+                loading={pending === `cover-${photo._id}`} onPress={() => onMakeCover(photo._id)} />}
               <Button
                 title={`Remove photo ${index + 1}`}
                 secondary

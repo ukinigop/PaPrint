@@ -3,7 +3,7 @@ import { nextStatus, unresolvedCashStates } from "./domain.js";
 import { z } from "zod";
 export const publicShop = {
   path: "shop",
-  select: "-documents -ownerIdPhotos -photos.path -email -owner -reviews -rejectionReason -locationRequest -locationReviews -gcashRecipient -gcashQr",
+  select: "-documents -ownerIdPhotos -photos.path -email -owner -reviews -rejectionReason -locationRequest -locationReviews -detailsRequest -gcashRecipient -gcashQr",
 };
 const fail = (status, message) => Object.assign(new Error(message), { status });
 export async function advanceOrder(shopId, id, status, notifyPickup) {

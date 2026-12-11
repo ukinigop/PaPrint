@@ -22,16 +22,16 @@ Promotion revokes that account's existing sessions. Sign in again to open **Part
 
 An owner enters the GCash business name and mobile number, uploads the shop's GCash merchant QR and both sides of one valid owner ID, and submits the registration. The admin dashboard shows the payment details and ID photos privately for review.
 
-- **Approve partner** records the decision and keeps the shop closed. The owner must open it under **Shop profile → Operating settings**.
+- **Approve partner** records the decision and keeps the shop closed. The owner can open it from **Orders** or **Shop profile**.
 - **Reject for correction** requires a reason. The owner sees it in registration, can correct details and replace either ID photo, and can resubmit. The reason stays visible until resubmission; review history is retained.
 - Decisions record reviewer, time, and submission version. Duplicate or stale decisions return a conflict; refresh before reviewing again.
-- Approved identity details and ID photos are locked. Owners can change hours, contact number, per-page rates, and open/closed status.
+- Approved owners can submit changes to their shop name, representative, email, contact number, hours, and estimated rates under **Shop profile → Edit shop details**. Admins review these under **Shop detail changes** and can edit details directly from the shop registration. Storefront location requests appear under **Location changes**. Booking status takes effect immediately.
 - Closing prevents new quotes/bookings, while existing orders can still be downloaded, printed, paid and collected.
 - **Delete shop** is available from the registration details, including Draft. Confirm to remove the shop from discovery and stop new bookings. PaPrint retains the owner account, existing orders, and stored registration records.
 
 The admin dashboard uses normal account login and checks the current database role on every protected admin request. Customers, owners, guest sessions and PIN sessions cannot use admin routes. Private storage locations are never returned.
 
-Approved owners can add up to five JPG, PNG, or WebP photos under **Shop profile**, each up to 3 MB. The first photo appears on the customer card. All photos appear in Shop details. **Preview customer card** uses the same card layout as the customer app. Owner ID photos have separate private access for the shop owner and PaPrint reviewers.
+Approved owners and admins can add or remove up to five JPG, PNG, or WebP gallery photos and choose the cover. Each photo can be up to 3 MB. Changes take effect immediately. The cover appears on the customer card and all photos appear in Shop details. Owner ID photos have separate private access for the shop owner and PaPrint reviewers.
 
 ## Booking and payment behavior
 
@@ -43,8 +43,8 @@ The app sends its reviewed total as `expectedAmount`. If the server calculates a
 
 1. Applicants enter the shop's GCash business name and mobile number in **Business details** and upload its QR under **ID & GCash QR**. Approved shops manage GCash under **Shop profile → GCash payments**. Turning off GCash pauses new bookings and lets the owner update the account and QR. Each existing order keeps its original payment details.
 2. The customer pays the exact total using the shop's QR or mobile number and submits the 13-digit reference from their GCash history.
-3. In **Shop workspace → Orders → Payments**, match the reference and amount against the shop's successful GCash transactions. Confirm the payment to record the sale and release the PDF to the print queue. Review each reference once per shop.
-4. When a payment cannot be matched, report the issue. In **Administration → GCash payments**, an admin can review submitted references, confirm a match, or dismiss the report so the customer can correct the reference. Unresolved payments keep the PDF locked.
+3. In **Shop workspace → Orders → Payments**, match the reference and amount against the shop's successful GCash transactions. Confirm the payment to record the sale and enable printing. Review each reference once per shop.
+4. When a payment cannot be matched, report the issue. In **Administration → GCash payments**, an admin can review submitted references, confirm a match, or dismiss the report so the customer can correct the reference. Printing remains unavailable while payment is unresolved.
 
 Legacy cash orders follow Ready for pickup → payment confirmation → Collected. GCash payments go directly to the shop. Verify transfers manually and reconcile the agreed commission against the PaPrint statement.
 

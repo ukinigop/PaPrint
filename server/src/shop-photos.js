@@ -3,6 +3,7 @@ import multer from "multer";
 import sharp from "sharp";
 import jsQR from "jsqr";
 import { Shop } from "./models.js";
+import { shopPrivateDetails, shopVersion } from "./shop-details.js";
 
 const fail = (status, message) => Object.assign(new Error(message), { status });
 const imageType = "image/jpeg";
@@ -221,7 +222,7 @@ export function installShopPhotoEditor(
       filter,
       { ...changes, $inc: { __v: 1 } },
       { new: true },
-    ).select("+ownerIdPhotos +photos.path +gcashRecipient +gcashQr");
+    ).select(`${shopPrivateDetails} +photos.path`);
   const findPhoto = (req) => {
     if (!idPattern.test(req.params.photoId))
       throw fail(400, "Invalid shop photo.");
@@ -251,6 +252,16 @@ export function installShopPhotoEditor(
       throw error;
     }
     res.status(201).json(safe(shop));
+  });
+
+  app.patch(`${root}/:photoId/cover`, ...access, async (req, res) => {
+    const photo = findPhoto(req);
+    const photos = [photo, ...req.shop.photos.filter((item) => !item._id.equals(photo._id))];
+    const shop = await update({ ...scope(req), ...shopVersion(req.shop.__v ?? 0) }, {
+      $set: { photos: photos.map(({ _id, path }) => ({ _id, path })) },
+    });
+    if (!shop) throw fail(409, "Shop photos changed. Refresh before trying again.");
+    res.json(safe(shop));
   });
 
   app.delete(`${root}/:photoId`, ...access, async (req, res) => {

@@ -56,6 +56,7 @@ import { OwnerLocation } from "./OwnerLocation";
 import { OwnerCommissions } from "./Commissions";
 import { OwnerIdPhoto, PrivatePhoto } from "./OwnerIdPhoto";
 import { ShopPhotosPanel } from "./ShopPhotosPanel";
+import { ShopDetailsEditor } from "./ShopDetailsEditor";
 import { CashPickupDetails, ShopCashResponse } from "./CashPickup";
 import { GcashQrUpload, ShopGcashPayment, ShopGcashSettings } from "./GcashPayment";
 import { filePrintRange } from "./printing";
@@ -134,7 +135,6 @@ export function Workspace({
     mono,
     color,
     colorMax,
-    open,
     latitude,
     longitude,
     gcashName,
@@ -157,7 +157,6 @@ export function Workspace({
   const setMono = (value: string) => edit("mono", value);
   const setColor = (value: string) => edit("color", value);
   const setColorMax = (value: string) => edit("colorMax", value);
-  const setOpen = (value: boolean) => edit("open", value);
   const remoteKey = JSON.stringify(ownerSnapshot(shop, app.user!));
   const [receivedKey, setReceivedKey] = useState(remoteKey);
   if (receivedKey !== remoteKey) {
@@ -311,7 +310,7 @@ export function Workspace({
   const orderList = scopedOrders.filter(
     (o) =>
       (!statusFilter || o.status === statusFilter) &&
-      (orderCode(o._id) + " " + o.files.map((f) => f.name).join(" "))
+      (orderCode(o._id) + " " + (o.customerName ?? "") + " " + o.files.map((f) => f.name).join(" "))
         .toLowerCase()
         .includes(search),
   );
@@ -571,7 +570,7 @@ export function Workspace({
             </Card>
           )}
           {!removed &&
-            (registering || view === "Shop profile") &&
+            registering &&
             form.conflict && (
               <Card>
                 <Text accessibilityRole="alert" style={{ color: colors.error }}>
@@ -592,7 +591,7 @@ export function Workspace({
                 />
               </Card>
             )}
-          {!removed && (registering || view === "Shop profile") && dirty && (
+          {!removed && registering && dirty && (
             <Text style={s.small}>Unsaved changes</Text>
           )}
           {app.loading && !shop && (
@@ -920,6 +919,7 @@ export function Workspace({
                       (order.settings.copies === 1 ? " copy" : " copies")
                     }
                   />
+                  <Pair label="Customer" value={order.customerName || "Guest customer"} />
                   <Pair
                     label="Paper / color"
                     value={order.settings.paper + " · " + order.settings.color}
@@ -1030,7 +1030,7 @@ export function Workspace({
                     <Pair
                       label={
                         order.printQuote && !order.printQuote.offeredAt
-                          ? order.printQuote.amountMax === undefined ? "Fixed total" : "Estimated total"
+                          ? "Estimated total"
                           : isCancelledOrRejected(order)
                           ? "Original quoted total"
                           : "Total"
@@ -1315,7 +1315,7 @@ export function Workspace({
               )}
               <Field
                 label="Search orders"
-                placeholder="Order number or filename"
+                placeholder="Order number, customer, or filename"
                 value={query}
                 onChangeText={setQuery}
               />
@@ -1366,9 +1366,10 @@ export function Workspace({
                   >
                     {wide ? (
                       <View style={s.row}>
-                        <Text style={[s.fieldLabel, { flex: 1 }]}>
-                          {orderCode(o._id)}
-                        </Text>
+                        <View style={{ flex: 1, minWidth: 0 }}>
+                          <Text style={s.fieldLabel}>{orderCode(o._id)}</Text>
+                          <Text numberOfLines={2} style={s.small}>{o.customerName || "Guest customer"}</Text>
+                        </View>
                         <Text numberOfLines={2} style={[s.body, { flex: 2 }]}>
                           {o.files[0]?.name}
                           {o.files.length > 1
@@ -1409,6 +1410,7 @@ export function Workspace({
                             {stage(o.status)}
                           </Pill>
                         </View>
+                        <Text style={s.fieldLabel}>{o.customerName || "Guest customer"}</Text>
                         <Text style={s.body} numberOfLines={2}>
                           {o.files[0]?.name}
                           {o.files.length > 1
@@ -1463,6 +1465,9 @@ export function Workspace({
             <>
               <ShopPhotosPanel shop={{ ...app.shops.find((item) => item._id === shop._id), ...shop }} pending={pending}
                 onAdd={() => void run("shop-photo", () => uploadPhoto("/workspace/photos"))}
+                onMakeCover={(id) => void run(`cover-${id}`, async () => {
+                  app.setWorkspace(await api.request<Shop>(`/workspace/photos/${id}/cover`, { method: "PATCH" }));
+                })}
                 onRemove={(id) => void run(id, async () => {
                   app.setWorkspace(await api.request<Shop>(`/workspace/photos/${id}`, { method: "DELETE" }));
                 })} />
@@ -1470,85 +1475,14 @@ export function Workspace({
                 shop={shop} busy={busy} save={(recipient) => void saveGcash(recipient)} uploadingQr={pending === "gcash-qr"}
                 uploadQr={() => void run("gcash-qr", () => uploadPhoto("/workspace/gcash-qr"))} />
               <Card>
-                <Text style={s.cardTitle}>Operating settings</Text>
                 <View style={s.between}>
-                  <Text style={s.body}>
-                    {open ? "Open for bookings" : "Closed for bookings"}
-                  </Text>
-                  <Switch
-                    accessibilityLabel="Open for bookings"
-                    value={open}
-                    onValueChange={setOpen}
-                    disabled={busy || !shop.acceptsGcash}
-                  />
+                  <Text style={s.body}>{shop.open && shop.acceptsGcash ? "Open for bookings" : "Closed for bookings"}</Text>
+                  <Switch accessibilityLabel="Open for bookings" value={Boolean(shop.open && shop.acceptsGcash)}
+                    onValueChange={toggleBookings} disabled={busy || !shop.acceptsGcash} />
                 </View>
-
-                <Text style={s.small}>
-                  Closing the shop pauses new bookings. You can still fulfill
-                  existing orders.
-                </Text>
-                <Field
-                  label="Business hours"
-                  value={hours}
-                  onChangeText={setHours}
-                />
-                <Text style={s.small}>Pickup follows these hours. Use 8 AM–6 PM for daily hours, or Mon–Fri 8 AM–6 PM; Sat 9 AM–12 PM.</Text>
-                <Field
-                  label="Contact number"
-                  value={contact}
-                  onChangeText={setContact}
-                  keyboardType="phone-pad"
-                  maxLength={24}
-                />
-                <Field
-                  label="B&W / page (₱)"
-                  value={mono}
-                  onChangeText={setMono}
-                  keyboardType="decimal-pad"
-                />
-                <ColorRateFields min={color} max={colorMax} setMin={setColor} setMax={setColorMax} />
-
-                <Button
-                  title="Save operating settings"
-                  loading={pending === "settings"}
-                  disabled={busy || form.conflict || !dirty}
-                  onPress={() =>
-                    void run("settings", async () => {
-                      if (!validPhone(contact)) throw new Error(mobileNumberMessage);
-                      let next: Shop;
-                      try {
-                        next = await api.request<Shop>(
-                          "/workspace/operations",
-                          {
-                            method: "PATCH",
-                            body: JSON.stringify({
-                              hours,
-                              contact,
-                              monoRate: Number(mono),
-                              ...colorRates(color, colorMax),
-                              open,
-                              expectedVersion: form.version,
-                            }),
-                          },
-                        );
-                      } catch (e) {
-                        if ((e as { status?: number }).status === 409) {
-                          setForm((previous) => ({
-                            ...previous,
-                            conflict: true,
-                          }));
-                          await app.refresh(true);
-                        }
-                        throw e;
-                      }
-                      app.setWorkspace(next);
-                      setForm(ownerSnapshot(next, app.user!));
-                      setNotice("Operating settings saved.");
-                      await app.refresh();
-                    })
-                  }
-                />
+                <Text style={s.small}>Closing the shop pauses new bookings. You can still fulfill existing orders.</Text>
               </Card>
+              <ShopDetailsEditor key={shop._id} shop={shop} onSaved={app.setWorkspace} />
               <Card>
                 <OwnerLocation shop={shop} />
               </Card>

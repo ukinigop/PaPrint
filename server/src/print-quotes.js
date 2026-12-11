@@ -8,7 +8,7 @@ const amountInput = z
     amount: z
       .number()
       .positive()
-      .refine((amount) => amount === Math.round(amount * 100) / 100),
+      .refine((amount) => Number.isSafeInteger(Math.round(amount * 100)) && amount === Math.round(amount * 100) / 100),
   })
   .strict();
 
@@ -26,15 +26,6 @@ export async function offerPrintQuote(id, shop, input) {
   const order = await Order.findOne(filter).select("+commissionRateBps");
   if (!order) throw fail(404, "Print request not found.");
   const { amount } = parsed.data;
-  const { amountMin, amountMax = amountMin } = order.printQuote;
-  if (amount < amountMin || amount > amountMax) {
-    throw fail(
-      400,
-      amountMax === amountMin
-        ? "Use the fixed price for the requested print settings."
-        : "Enter a total within the range the customer reviewed.",
-    );
-  }
   const rate = order.commissionRateBps;
   const updated = await Order.findOneAndUpdate(
     {

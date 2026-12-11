@@ -119,7 +119,7 @@ export function createApp({
       throw fail(403, "Shop approval required.");
     next();
   };
-  installAdmin(app, { auth, fileStorage, allowLegacyCashBookings });
+  installAdmin(app, { auth, fileStorage, allowLegacyCashBookings, checkEmailDomain });
   installAccounts(app, { secret, auth, customer, checkEmailDomain, google, allowCustomerPasswordAuth });
   installWorkspace(app, {
     auth,
@@ -355,9 +355,11 @@ export function createApp({
     if (!(await Shop.exists({ _id: shop.id, deletedAt: null })))
       throw fail(404, "This shop is no longer available.");
     const rate = gcash ? gcashCommissionRateBps : shop.commissionRateBps;
+    const account = req.user.account ? await User.findById(req.user.id).select("name").lean() : null;
     try {
       const order = await Order.create({
         customer: req.user.id,
+        customerName: account?.name,
         shop: shop.id,
         files: files.map((f) => ({
           upload: f.id,
