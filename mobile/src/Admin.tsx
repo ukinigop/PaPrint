@@ -23,7 +23,7 @@ import { useAppearance } from "./Appearance";
 import { AppearanceSettings } from "./AppearanceSettings";
 import { LocationReviews } from "./LocationReviews";
 import { AdminCommissions } from "./Commissions";
-import { PaymentReviews } from "./CashDisputes";
+import { AdminGcashPayments } from "./AdminGcashPayments";
 import { OwnerIdPhoto, PrivatePhoto } from "./OwnerIdPhoto";
 import { ownerIdSides } from "./ownerForm";
 import { shopMapUrl, shopHours } from "./shopDiscovery";
@@ -569,7 +569,7 @@ export function Admin({ id, status }: { id: string; status?: string }) {
   const app = useApp();
   const wide = useWindowDimensions().width >= 960;
   const { view, month } = useLocalSearchParams<{ view?: string; month?: string }>();
-  const activeTab = view === "locations" || view === "details" || view === "commissions" || view === "cash-disputes" || view === "gcash-payments" ? view : "registrations";
+  const activeTab = view === "locations" || view === "details" || view === "commissions" || view === "gcash-payments" ? view : "registrations";
   const commissions = activeTab === "commissions";
   const filter = filters.find((value) => value === status) ?? "submitted";
   const detailOnly = !wide && !!id && activeTab === "registrations";
@@ -657,7 +657,7 @@ export function Admin({ id, status }: { id: string; status?: string }) {
           {!detailOnly && (
             <>
               <Text accessibilityRole="header" style={s.heading}>
-                {commissions ? "Commissions" : activeTab === "gcash-payments" ? "GCash payments" : activeTab === "cash-disputes" ? "Cash disputes" : "Partner approvals"}
+                {commissions ? "Commissions" : activeTab === "gcash-payments" ? "GCash payments" : "Partner approvals"}
               </Text>
               <View
                 style={{
@@ -674,7 +674,6 @@ export function Admin({ id, status }: { id: string; status?: string }) {
                   ["details", "Shop detail changes"],
                   ["commissions", "Commissions"],
                   ["gcash-payments", "GCash payments"],
-                  ["cash-disputes", "Cash disputes"],
                 ] as const).map(
                   ([tab, label]) => {
                     const selected = tab === activeTab;
@@ -720,10 +719,8 @@ export function Admin({ id, status }: { id: string; status?: string }) {
           )}
           {commissions ? (
             <AdminCommissions month={month} />
-          ) : activeTab === "cash-disputes" ? (
-            <PaymentReviews key="cash" kind="cash" />
           ) : activeTab === "gcash-payments" ? (
-            <PaymentReviews key="gcash" kind="gcash" />
+            <AdminGcashPayments />
           ) : activeTab === "locations" ? (
             <LocationReviews />
           ) : activeTab === "details" ? (

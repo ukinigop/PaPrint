@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { Order } from "./models.js";
+import { Order, Shop } from "./models.js";
 import { publicShop } from "./fulfillment.js";
 import { philippineMobile } from "./contact-validation.js";
 
@@ -148,6 +148,76 @@ export async function reviewGcashPayment({ id, shop, actor, body }) {
 }
 
 export function installGcashAdmin(app) {
+  const successful = {
+    paymentMethod: "gcash",
+    paymentStatus: "paid",
+    "gcashPayment.state": "confirmed",
+    paidAt: { $type: "date" },
+  };
+  app.get("/api/admin/gcash-transactions/shops", async (req, res) => {
+    const paidShops = await Order.distinct("shop", successful);
+    const shops = await Shop.find({
+      $or: [
+        { registrationStatus: "approved", deletedAt: null },
+        { _id: { $in: paidShops } },
+      ],
+    })
+      .select("name address locationAddress deletedAt")
+      .sort({ name: 1, _id: 1 })
+      .lean();
+    res.set("Cache-Control", "private, no-store").json(
+      shops.map((shop) => ({
+        _id: shop._id,
+        name: shop.name,
+        address: shop.locationAddress || shop.address,
+        removed: Boolean(shop.deletedAt),
+      })),
+    );
+  });
+
+  app.get("/api/admin/gcash-transactions", async (req, res) => {
+    const { shopId, after } = req.query;
+    if (
+      typeof shopId !== "string" ||
+      !validId.test(shopId) ||
+      (after !== undefined &&
+        (typeof after !== "string" || !validId.test(after)))
+    )
+      throw fail(400, "Select a valid shop and transaction page.");
+    const filter = { ...successful, shop: shopId };
+    let page = filter;
+    if (after) {
+      const cursor = await Order.findOne({ ...filter, _id: after })
+        .select("paidAt")
+        .lean();
+      if (!cursor) throw fail(404, "Transaction page not found for this shop.");
+      page = {
+        ...filter,
+        $or: [
+          { paidAt: { $lt: cursor.paidAt } },
+          { paidAt: cursor.paidAt, _id: { $lt: cursor._id } },
+        ],
+      };
+    }
+    const orders = await Order.find(page)
+      .select(
+        "amount paidAt gcashPayment.reference gcashPayment.resolution.source",
+      )
+      .sort({ paidAt: -1, _id: -1 })
+      .limit(51)
+      .lean();
+    const items = orders.slice(0, 50).map((order) => ({
+      _id: order._id,
+      amount: order.amount,
+      paidAt: order.paidAt,
+      reference: order.gcashPayment.reference,
+      verifiedBy: order.gcashPayment.resolution?.source,
+    }));
+    res
+      .set("Cache-Control", "private, no-store")
+      .json({ items, next: orders.length > 50 ? items.at(-1)._id : null });
+  });
+
   app.get("/api/admin/gcash-payments", async (req, res) => {
     const { after } = req.query;
     if (

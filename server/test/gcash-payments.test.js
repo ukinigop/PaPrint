@@ -521,3 +521,24 @@ test("an admin can see pending and disputed references, and dismiss or confirm t
     .set(auth(owner))
     .expect(200);
 });
+
+test("admins can see verified GCash transactions for one shop, including archived shops", async () => {
+  const otherShop = await Shop.create({ name: "Another Print Shop" });
+  const route = "/api/admin/gcash-transactions";
+  const selected = `${route}?shopId=${shop.id}`;
+  await request(app).get(selected).set(auth(owner)).expect(403);
+  await request(app).get(route).set(auth(admin)).expect(400);
+  const { items, next } = (await request(app).get(selected).set(auth(admin)).expect(200)
+    .expect("Cache-Control", "private, no-store")).body;
+  assert.equal(next, null);
+  assert.deepEqual(items.map((item) => item.reference), ["1234567890012", "1234567890001"]);
+  assert.deepEqual(items.map((item) => item.verifiedBy), ["admin", "shop"]);
+  assert.ok(items.every((item) => item.amount > 0 && Number.isFinite(Date.parse(item.paidAt)) && !item.files));
+  assert.deepEqual((await request(app).get(`${selected}&after=${items[0]._id}`).set(auth(admin)).expect(200)).body.items, items.slice(1));
+  await request(app).get(`${route}?shopId=${otherShop.id}`).set(auth(admin)).expect(200, { items: [], next: null });
+  await request(app).get(`${route}?shopId=${otherShop.id}&after=${items[0]._id}`).set(auth(admin)).expect(404);
+  await Shop.updateOne({ _id: shop.id }, { deletedAt: new Date() });
+  const shops = (await request(app).get(`${route}/shops`).set(auth(admin)).expect(200)).body;
+  assert.ok(shops.some((row) => row._id === shop.id && row.removed));
+  assert.deepEqual((await request(app).get(selected).set(auth(admin)).expect(200)).body.items, items);
+});

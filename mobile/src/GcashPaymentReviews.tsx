@@ -6,23 +6,22 @@ import { Card, Field, money, orderCode, Pair } from "./design";
 import { MotionButton as Button, SuccessNotice } from "./motion";
 import { pickupTimeLabel } from "./pickupEstimate";
 import { useStyles } from "./styles";
-import type { CashConfirmation, GcashPayment, GcashRecipient } from "./types";
+import type { GcashPayment, GcashRecipient } from "./types";
 import { Text } from "./ui";
 
 type Item = {
   _id: string;
   amount: number;
   shop?: { name: string; contact?: string };
-  cashConfirmation?: CashConfirmation;
-  gcashPayment?: GcashPayment;
+  gcashPayment: GcashPayment;
   gcashRecipient?: GcashRecipient;
 };
 type Page = { items: Item[]; next: string | null };
 
-export function PaymentReviews({ kind }: { kind: "cash" | "gcash" }) {
+const route = "/admin/gcash-payments";
+
+export function GcashPaymentReviews() {
   const s = useStyles();
-  const gcash = kind === "gcash";
-  const route = gcash ? "/admin/gcash-payments" : "/admin/cash-disputes";
   const [page, setPage] = useState<Page>();
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
@@ -48,7 +47,7 @@ export function PaymentReviews({ kind }: { kind: "cash" | "gcash" }) {
     } finally {
       if (request === generation.current) setLoading(false);
     }
-  }, [route]);
+  }, []);
   useFocusEffect(
     useCallback(() => {
       void load();
@@ -72,11 +71,11 @@ export function PaymentReviews({ kind }: { kind: "cash" | "gcash" }) {
     try {
       await api.request(`${route}/${id}/resolve`, {
         method: "POST",
-        body: JSON.stringify({ decision, reason, reference: item.gcashPayment?.reference }),
+        body: JSON.stringify({ decision, reason, reference: item.gcashPayment.reference }),
       });
       setNotice(
         decision === "confirm"
-          ? gcash ? "Payment confirmed. The shop can now access the files." : "Payment confirmed. Commission recorded."
+          ? "Payment confirmed. The shop can now start printing."
           : "Payment report dismissed.",
       );
       setPage(
@@ -103,7 +102,7 @@ export function PaymentReviews({ kind }: { kind: "cash" | "gcash" }) {
         <Text style={s.body}>
           {loading
             ? "Loading payment reports…"
-            : gcash ? "Check the reference and amount against the shop’s GCash history before confirming." : "Review reports the shop disputed before the deadline."}
+            : "Check the reference and amount against the shop’s GCash history before confirming."}
         </Text>
         <Button
           title="Refresh"
@@ -119,11 +118,11 @@ export function PaymentReviews({ kind }: { kind: "cash" | "gcash" }) {
         </Text>
       )}
       {!loading && !error && !page?.items.length && !page?.next && (
-        <Text style={s.muted}>{gcash ? "No GCash payments to review." : "No cash disputes to review."}</Text>
+        <Text style={s.muted}>No GCash payments to review.</Text>
       )}
       {page?.items.map((item) => (
         <DisputeCard
-          key={item._id + (item.gcashPayment?.reference ?? "")}
+          key={item._id + item.gcashPayment.reference}
           item={item}
           active={active}
           disabled={loading || !!active}
@@ -159,16 +158,15 @@ function DisputeCard({
 }) {
   const s = useStyles();
   const [reason, setReason] = useState("");
-  const { gcashPayment, cashConfirmation } = item;
-  const submittedAt = gcashPayment?.submittedAt ?? cashConfirmation?.reportedAt;
-  const dispute = gcashPayment?.dispute ?? cashConfirmation?.dispute;
+  const { gcashPayment } = item;
+  const { submittedAt, dispute } = gcashPayment;
   return (
     <Card>
       <Text style={s.cardTitle}>
         {item.shop?.name || "Shop"} · {orderCode(item._id)}
       </Text>
       <Pair label="Order amount" value={money(item.amount)} />
-      {gcashPayment && <Pair label="GCash reference" value={gcashPayment.reference} />}
+      <Pair label="GCash reference" value={gcashPayment.reference} />
       {item.gcashRecipient && <Pair label="GCash recipient" value={`${item.gcashRecipient.name} · ${item.gcashRecipient.mobile}`} />}
       {submittedAt && <Pair label="Submitted" value={pickupTimeLabel(submittedAt)} />}
       {item.shop?.contact && (
