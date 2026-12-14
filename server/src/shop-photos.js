@@ -228,7 +228,7 @@ export function installShopPhotoEditor(
     Shop.findOneAndUpdate(
       filter,
       { ...changes, $inc: { __v: 1 } },
-      { new: true },
+      { returnDocument: "after" },
     ).select(`${shopPrivateDetails} +photos.path`);
   const findPhoto = (req) => {
     if (!idPattern.test(req.params.photoId))

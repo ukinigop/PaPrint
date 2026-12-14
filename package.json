@@ -17,6 +17,9 @@
   "engines": {
     "node": "22.x"
   },
+  "overrides": {
+    "@vercel/cli-config": { "zod": "$zod" }
+  },
   "dependencies": {
     "@vercel/queue": "0.11.1",
     "cors": "^2.8.5",
@@ -29,11 +32,11 @@
     "jsqr": "1.4.0",
     "leaflet": "^1.9.4",
     "libphonenumber-js": "1.13.18",
-    "mongoose": "^8.18.0",
-    "multer": "^2.0.2",
+    "mongoose": "^9.13.5",
+    "multer": "^2.5.0",
     "pdf-lib": "^1.17.1",
     "pdfjs-dist": "6.5.438",
     "sharp": "^0.35.6",
-    "zod": "^4.1.5"
+    "zod": "^4.6.7"
   }
 }

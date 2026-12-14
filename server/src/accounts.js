@@ -180,7 +180,7 @@ export function installAccounts(app, { secret, auth, customer, checkEmailDomain,
     const user = await User.findByIdAndUpdate(
       req.user.id,
       { $set: { ...parsed.data, ...(needsProfile ? { profileCompletedAt: new Date() } : {}) } },
-      { new: true, runValidators: true },
+      { returnDocument: "after", runValidators: true },
     );
     if (!user) throw fail(401, "Please sign in again.");
     res.json(profile(user));

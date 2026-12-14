@@ -10,7 +10,7 @@ export async function promoteAdmin(email) {
   const updated = await User.findOneAndUpdate(
     { _id: user._id, accountType: user.accountType },
     { accountType: "admin" },
-    { new: true },
+    { returnDocument: "after" },
   );
   if (!updated) throw new Error("Account changed. Try again.");
   await AccountSession.deleteMany({ user: user._id });

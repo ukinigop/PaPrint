@@ -58,7 +58,7 @@ export async function submitGcashReference(id, customer, body) {
         },
       },
     },
-    { new: true, runValidators: true },
+    { returnDocument: "after", runValidators: true },
   ).populate(publicShop);
   if (updated) return updated;
   const order = await findOrder(orderFilter);
@@ -130,7 +130,7 @@ export async function reviewGcashPayment({ id, shop, actor, body }) {
           : { $in: ["pending", "disputed"] },
       },
       { $set: fields },
-      { new: true, runValidators: true },
+      { returnDocument: "after", runValidators: true },
     ).populate(publicShop);
   } catch (error) {
     if (error.code === 11000)

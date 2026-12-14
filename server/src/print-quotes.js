@@ -48,7 +48,7 @@ export async function offerPrintQuote(id, shop, input) {
             }),
       },
     },
-    { new: true, runValidators: true },
+    { returnDocument: "after", runValidators: true },
   ).populate(publicShop);
   if (updated) return updated;
   const latest = await Order.findOne(filter).populate(publicShop);

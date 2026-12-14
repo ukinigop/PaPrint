@@ -128,7 +128,7 @@ export async function requestShopDetails({
       },
       $inc: { __v: 1 },
     },
-    { new: true },
+    { returnDocument: "after" },
   ).select(shopPrivateDetails);
   if (!updated)
     throw fail(
@@ -199,7 +199,7 @@ export function installShopDetailsAdmin(
           },
           $inc: { __v: 1 },
         },
-        { new: true, runValidators: true },
+        { returnDocument: "after", runValidators: true },
       ).select(shopPrivateDetails);
       if (!updated)
         throw fail(
@@ -250,7 +250,7 @@ export function installShopDetailsAdmin(
         },
         $inc: { __v: 1 },
       },
-      { new: true, runValidators: true },
+      { returnDocument: "after", runValidators: true },
     ).select(shopPrivateDetails);
     if (!updated)
       throw fail(409, "Shop details changed. Refresh before saving.");

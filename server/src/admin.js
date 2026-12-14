@@ -47,7 +47,7 @@ export function installAdmin(app, { auth, fileStorage, allowLegacyCashBookings, 
     const shop = await Shop.findOneAndUpdate(
       { _id: req.shop.id, deletedAt: null, registrationStatus: "approved" },
       { $set: parsed.data, $inc: { __v: 1 } },
-      { new: true },
+      { returnDocument: "after" },
     ).select(`${shopPrivateDetails} +photos.path`);
     if (!shop) throw fail(409, "Only approved shops can change customer visibility.");
     res.json(safeRegistration(shop));
@@ -165,7 +165,7 @@ export function installAdmin(app, { auth, fileStorage, allowLegacyCashBookings, 
             },
           },
         },
-        { new: true },
+        { returnDocument: "after" },
       );
       if (!updated)
         throw fail(
@@ -263,7 +263,7 @@ export function installAdmin(app, { auth, fileStorage, allowLegacyCashBookings, 
           },
         },
       },
-      { new: true },
+      { returnDocument: "after" },
     ).select("+ownerIdPhotos +gcashRecipient +gcashQr");
     if (!updated)
       throw fail(409, "Registration changed. Refresh before reviewing again.");

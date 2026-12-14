@@ -216,7 +216,7 @@ export function installMessages(app, auth) {
         message = await Message.findOneAndUpdate(
           key,
           { $setOnInsert: { body, readAt: null } },
-          { upsert: true, new: true },
+          { upsert: true, returnDocument: "after" },
         );
       } catch (error) {
         if (error.code !== 11000) throw error;

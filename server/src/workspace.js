@@ -185,7 +185,7 @@ export function installWorkspace(
       deletedAt: null,
       ...(expectedVersion === 0 ? { $or: [{ __v: 0 }, { __v: { $exists: false } }] } : { __v: expectedVersion }),
       ...(open && !allowLegacyCashBookings ? { acceptsGcash: true, "gcashQr.path": { $exists: true } } : {}),
-    }, { $set: { open }, $inc: { __v: 1 } }, { new: true }).select(shopPrivateDetails);
+    }, { $set: { open }, $inc: { __v: 1 } }, { returnDocument: "after" }).select(shopPrivateDetails);
     if (!updated) throw fail(409, "Check your shop’s GCash setup and booking status before trying again.");
     res.json(safe(updated));
   });
@@ -215,7 +215,7 @@ export function installWorkspace(
         $set: { acceptsGcash: Boolean(recipient), ...(recipient ? { gcashRecipient: recipient } : { open: false }) },
         $inc: { __v: 1 },
       },
-      { new: true, runValidators: true },
+      { returnDocument: "after", runValidators: true },
     ).select(shopPrivateDetails);
     if (!updated) throw fail(409, "Shop settings changed. Refresh before saving your GCash details.");
     res.json(safe(updated));
@@ -251,7 +251,7 @@ export function installWorkspace(
           "locationRequest.status": { $ne: "pending" },
         },
         { $set: { locationRequest }, $inc: { __v: 1 } },
-        { new: true },
+        { returnDocument: "after" },
       ).select(shopPrivateDetails);
       if (!updated)
         throw fail(
@@ -412,7 +412,7 @@ export function installWorkspace(
           ...(!at ? { $unset: { estimatedPickupAt: 1 } } : {}),
           $inc: { pickupEstimateVersion: 1 },
         },
-        { new: true, runValidators: true },
+        { returnDocument: "after", runValidators: true },
       ).populate(publicShop);
       if (!updated)
         throw fail(

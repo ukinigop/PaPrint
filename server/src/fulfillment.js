@@ -34,7 +34,7 @@ export async function advanceOrder(shopId, id, status, notifyPickup) {
       ...(status === "Collected" || order.paymentMethod === "gcash" ? { paymentStatus: "paid" } : {}),
     },
     change,
-    { new: true },
+    { returnDocument: "after" },
   ).populate(publicShop);
   if (!updated) throw fail(409, "Order changed. Refresh and try again.");
   if (updated.pushState === "pending") await notifyPickup(updated);
@@ -77,7 +77,7 @@ export async function endOrder({
     {
       $set: { status, outcome: { actorId, actorRole, reason, at: new Date() } },
     },
-    { new: true, runValidators: true },
+    { returnDocument: "after", runValidators: true },
   ).populate(publicShop);
   if (updated) return updated;
   const existing = await Order.findOne({ _id: id, ...scope }).populate(
@@ -108,7 +108,7 @@ export async function confirmPayment(shopId, id) {
       "cashConfirmation.state": { $nin: unresolvedCashStates },
     },
     { paymentStatus: "paid", paidAt: new Date() },
-    { new: true },
+    { returnDocument: "after" },
   ).populate(publicShop);
   if (updated) return updated;
   const paid = await Order.findOne({

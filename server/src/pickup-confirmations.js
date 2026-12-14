@@ -77,7 +77,7 @@ export async function confirmPickup(
         },
       },
     ],
-    { new: true, updatePipeline: true },
+    { returnDocument: "after", updatePipeline: true },
   ).populate(publicShop);
   const order = update ?? (await Order.findOne(filter).populate(publicShop));
   if (!order) throw fail(404, "Order not found.");

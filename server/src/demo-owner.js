@@ -17,7 +17,7 @@ export async function seedDemoOwner() {
         passwordHash: await passwordHash(demoOwner.password),
       },
     },
-    { upsert: true, new: true, runValidators: true },
+    { upsert: true, returnDocument: "after", runValidators: true },
   );
   // Preserve existing shop ownership if someone has customized their demo.
   await Shop.updateOne(

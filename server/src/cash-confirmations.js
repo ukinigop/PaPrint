@@ -41,7 +41,7 @@ export async function reportCashPickup(customer, id, notifyShop) {
       cashConfirmation: { $exists: false },
     },
     { $set: { cashConfirmation: { state: "pending", ...report } } },
-    { new: true },
+    { returnDocument: "after" },
   ).populate(publicShop);
   if (updated) {
     await notifyShop(updated);
@@ -65,7 +65,7 @@ export async function reportCashPickup(customer, id, notifyShop) {
         },
       },
     },
-    { new: true },
+    { returnDocument: "after" },
   ).populate(publicShop);
   if (collected) return collected;
   await finalizeDueCash(scope, now);
@@ -91,6 +91,7 @@ export async function finalizeDueCash(scope = {}, now = new Date()) {
   const result = await Order.updateMany(
     { ...due, _id: { $in: orders.map(({ _id }) => _id) } },
     [{ $set: collectCash("automatic", "$cashConfirmation.deadline") }],
+    { updatePipeline: true },
   );
   return result.modifiedCount;
 }
@@ -106,7 +107,7 @@ export async function confirmShopCash(shop, actor, id) {
       paymentStatus: { $ne: "paid" },
     },
     { $set: collectCash("shop", now, { actor }) },
-    { new: true },
+    { returnDocument: "after" },
   ).populate(publicShop);
   if (reviewed) return reviewed;
   await finalizeDueCash(scope, now);
@@ -136,7 +137,7 @@ export async function disputeCashPickup(shop, actor, id, body) {
         },
       },
     },
-    { new: true },
+    { returnDocument: "after" },
   ).populate(publicShop);
   if (updated) return updated;
   await finalizeDueCash(scope, now);
