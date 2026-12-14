@@ -7,11 +7,13 @@ import {
 } from "./fulfillment.js";
 import { gcashRecipientSchema, reviewGcashPayment } from "./gcash-payments.js";
 import { safeRegistration } from "./admin.js";
+import { removeShop } from "./shop-removal.js";
 import { randomUUID } from "node:crypto";
 import { coordinatesSchema, locationSchema } from "./shop-location.js";
 import { commissionStatement } from "./commissions.js";
 import { hasOwnerIdPhotos, installWorkspacePhotos } from "./shop-photos.js";
 import { sendPrivatePdf } from "./storage.js";
+import { renderQuotePage, requiresPreviewOnly } from "./pdf-preview.js";
 import {
   mobileNumberMessage,
   requireMailDomain,
@@ -44,7 +46,7 @@ export function installWorkspace(
       (await User.findById(req.user.id))?.accountType !== "owner"
     )
       throw fail(403, "A shop owner account is required.");
-    req.shop = await Shop.findOne({ owner: req.user.id }).select(`${shopPrivateDetails} +photos.path`);
+    req.shop = await Shop.findOne({ owner: req.user.id, deletedAt: null }).select(`${shopPrivateDetails} +photos.path`);
     next();
   };
   const registered = (req, res, next) => {
@@ -55,7 +57,7 @@ export function installWorkspace(
     if (req.shop?.deletedAt)
       throw fail(
         409,
-        "PaPrint removed this shop. You can still fulfill existing orders.",
+        "PaPrint removed this shop.",
       );
     next();
   };
@@ -65,14 +67,14 @@ export function installWorkspace(
     next();
   };
   const safe = safeRegistration;
-  installWorkspacePhotos(app, { access: [auth, owner, registered], editable, approved, safe, fileStorage });
+  installWorkspacePhotos(app, { access: [auth, owner, registered], editable, safe, fileStorage });
   app.get(
     "/api/workspace/commissions",
     auth,
     owner,
     registered,
     async (req, res) => {
-      const shop = await Shop.findOne({ _id: req.shop.id, owner: req.user.id })
+      const shop = await Shop.findOne({ _id: req.shop.id, owner: req.user.id, deletedAt: null })
         .select("name deletedAt commissionRateBps");
       if (!shop) throw fail(404, "Shop not found.");
       res.set("Cache-Control", "private, no-store")
@@ -117,7 +119,12 @@ export function installWorkspace(
       Object.assign(req.shop, parsed.data, { acceptsGcash: Boolean(parsed.data.gcashRecipient) });
       if (!parsed.data.gcashRecipient) req.shop.gcashRecipient = undefined;
       await req.shop.save();
-    } else
+    } else {
+      const removed = await Shop.findOne({
+        owner: req.user.id,
+        deletedAt: { $ne: null },
+      }).select("+deletedBy");
+      if (removed) await removeShop(removed.id, removed.deletedBy, fileStorage);
       req.shop = await Shop.create({
         ...parsed.data,
         acceptsGcash: Boolean(parsed.data.gcashRecipient),
@@ -129,6 +136,7 @@ export function installWorkspace(
         estimate: "Ask shop",
         accent: "#276A68",
       });
+    }
     res.json(safe(req.shop));
   });
   app.patch(
@@ -490,6 +498,15 @@ export function installWorkspace(
         throw fail(404, "File not found.");
       const file = await Upload.findById(req.params.fileId);
       if (!file) throw fail(404, "File not found.");
+      if (req.query.previewPage !== undefined) {
+        const page = Number(req.query.previewPage);
+        if (!Number.isInteger(page) || page < 1 || page > file.pages)
+          throw fail(400, "Choose a valid page.");
+        const preview = await renderQuotePage(await fileStorage.read(file.path), page);
+        return res.set("Cache-Control", "private, no-store").json(preview);
+      }
+      if (requiresPreviewOnly(order))
+        throw fail(403, "Only page previews are available until payment is verified.");
       await sendPrivatePdf(res, fileStorage, file);
     },
   );

@@ -10,6 +10,7 @@ const reference = z
   .trim()
   .regex(/^\d{13}$/);
 const reason = z.string().trim().min(1).max(500);
+const approvedShop = { registrationStatus: "approved", deletedAt: null };
 
 export const gcashRecipientSchema = z
   .object({
@@ -25,7 +26,7 @@ function scope(id, filter) {
 
 async function findOrder(filter) {
   const order = await Order.findOne(filter).populate(publicShop);
-  if (!order) throw fail(404, "GCash order not found.");
+  if (!order?.shop || order.shop.deletedAt) throw fail(404, "GCash order not found.");
   return order;
 }
 
@@ -95,6 +96,11 @@ export async function reviewGcashPayment({ id, shop, actor, body }) {
 
   const { reference: value, decision } = parsed.data;
   const filter = scope(id, shop ? { shop } : {});
+  if (!shop) {
+    const order = await Order.findOne(filter).select("shop").lean();
+    if (!order || !(await Shop.exists({ ...approvedShop, _id: order.shop })))
+      throw fail(404, "GCash order not found.");
+  }
   const now = new Date();
   const details = { reason: parsed.data.reason, at: now, actor };
   const state = {
@@ -155,14 +161,8 @@ export function installGcashAdmin(app) {
     paidAt: { $type: "date" },
   };
   app.get("/api/admin/gcash-transactions/shops", async (req, res) => {
-    const paidShops = await Order.distinct("shop", successful);
-    const shops = await Shop.find({
-      $or: [
-        { registrationStatus: "approved", deletedAt: null },
-        { _id: { $in: paidShops } },
-      ],
-    })
-      .select("name address locationAddress deletedAt")
+    const shops = await Shop.find(approvedShop)
+      .select("name address locationAddress")
       .sort({ name: 1, _id: 1 })
       .lean();
     res.set("Cache-Control", "private, no-store").json(
@@ -170,7 +170,6 @@ export function installGcashAdmin(app) {
         _id: shop._id,
         name: shop.name,
         address: shop.locationAddress || shop.address,
-        removed: Boolean(shop.deletedAt),
       })),
     );
   });
@@ -184,6 +183,8 @@ export function installGcashAdmin(app) {
         (typeof after !== "string" || !validId.test(after)))
     )
       throw fail(400, "Select a valid shop and transaction page.");
+    if (!(await Shop.exists({ ...approvedShop, _id: shopId })))
+      throw fail(404, "Approved shop not found.");
     const filter = { ...successful, shop: shopId };
     let page = filter;
     if (after) {
@@ -225,7 +226,9 @@ export function installGcashAdmin(app) {
       (typeof after !== "string" || !validId.test(after))
     )
       throw fail(400, "Invalid review page.");
+    const shops = await Shop.distinct("_id", approvedShop);
     const orders = await Order.find({
+      shop: { $in: shops },
       paymentMethod: "gcash",
       status: "Awaiting payment",
       "gcashPayment.state": { $in: ["pending", "disputed"] },

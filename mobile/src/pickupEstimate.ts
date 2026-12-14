@@ -1,4 +1,15 @@
 import type { Order } from "./types";
+
+export function pickupClock(hour: string, minute: string, period: string) {
+  if (
+    !/^(0?[1-9]|1[0-2])$/.test(hour) ||
+    !/^[0-5]\d$/.test(minute) ||
+    (period !== "AM" && period !== "PM")
+  )
+    return "";
+  const hours = (Number(hour) % 12) + (period === "PM" ? 12 : 0);
+  return String(hours).padStart(2, "0") + ":" + minute;
+}
 export function canEstimatePickup(order: Pick<Order, "status">) {
   return order.status === "Queued" || order.status === "Printing";
 }

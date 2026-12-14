@@ -105,7 +105,7 @@ async function removeStoredPhoto(fileStorage, path) {
 
 export function installWorkspacePhotos(
   app,
-  { access, editable, approved, safe, fileStorage },
+  { access, editable, safe, fileStorage },
 ) {
   app.get("/api/workspace/owner-id/:side/:photoId", ...access, (req, res) =>
     sendOwnerIdPhoto(req, res, fileStorage),
@@ -146,10 +146,10 @@ export function installWorkspacePhotos(
 
   installShopPhotoEditor(app, {
     root: "/api/workspace/photos",
-    access: [...access, editable, approved],
+    access: [...access, editable],
     safe,
     fileStorage,
-    approvedOnly: true,
+    ownerGallery: true,
   });
 
   app.get("/api/workspace/gcash-qr/:photoId", ...access, (req, res) =>
@@ -208,15 +208,22 @@ export function installWorkspacePhotos(
 
 export function installShopPhotoEditor(
   app,
-  { root, access, safe, fileStorage, approvedOnly = false },
+  { root, access, safe, fileStorage, ownerGallery = false },
 ) {
   const scope = (req) => ({
     _id: req.shop.id,
     deletedAt: null,
-    ...(approvedOnly
-      ? { owner: req.user.id, registrationStatus: "approved" }
+    ...(ownerGallery
+      ? { owner: req.user.id, registrationStatus: { $in: ["draft", "rejected", "approved"] } }
       : {}),
   });
+  const mutations = ownerGallery
+    ? [...access, (req, res, next) => {
+      if (req.shop.registrationStatus === "submitted")
+        throw fail(409, "Shop photos are locked while the application is under review.");
+      next();
+    }]
+    : access;
   const update = (filter, changes) =>
     Shop.findOneAndUpdate(
       filter,
@@ -231,7 +238,7 @@ export function installShopPhotoEditor(
     return photo;
   };
 
-  app.post(root, ...access, uploadPhoto, async (req, res) => {
+  app.post(root, ...mutations, uploadPhoto, async (req, res) => {
     if (req.shop.photos.length >= maxPhotos)
       throw fail(409, "This shop can have up to 5 photos.");
     const bytes = await normalizePhoto(req.file, 1440);
@@ -254,7 +261,7 @@ export function installShopPhotoEditor(
     res.status(201).json(safe(shop));
   });
 
-  app.patch(`${root}/:photoId/cover`, ...access, async (req, res) => {
+  app.patch(`${root}/:photoId/cover`, ...mutations, async (req, res) => {
     const photo = findPhoto(req);
     const photos = [photo, ...req.shop.photos.filter((item) => !item._id.equals(photo._id))];
     const shop = await update({ ...scope(req), ...shopVersion(req.shop.__v ?? 0) }, {
@@ -264,7 +271,7 @@ export function installShopPhotoEditor(
     res.json(safe(shop));
   });
 
-  app.delete(`${root}/:photoId`, ...access, async (req, res) => {
+  app.delete(`${root}/:photoId`, ...mutations, async (req, res) => {
     const photo = findPhoto(req);
     const shop = await update(
       { ...scope(req), "photos._id": photo._id },
@@ -275,14 +282,12 @@ export function installShopPhotoEditor(
     res.json(safe(shop));
   });
 
-  if (!approvedOnly)
-    app.get(`${root}/:photoId`, ...access, async (req, res) => {
-      const photo = findPhoto(req);
-      res
-        .type(imageType)
-        .set("Cache-Control", "private, no-store")
-        .send(await fileStorage.read(photo.path));
-    });
+  app.get(`${root}/:photoId`, ...access, async (req, res) => {
+    const photo = findPhoto(req);
+    res.type(imageType)
+      .set("Cache-Control", "private, no-store")
+      .send(await fileStorage.read(photo.path));
+  });
 }
 
 export function installPublicShopPhotos(app, fileStorage) {
@@ -293,6 +298,7 @@ export function installPublicShopPhotos(app, fileStorage) {
     const shop = await Shop.findOne({
       _id: id,
       deletedAt: null,
+      hidden: { $ne: true },
       registrationStatus: "approved",
     }).select("+photos.path");
     const photo = shop?.photos.id(photoId);

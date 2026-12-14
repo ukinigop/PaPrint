@@ -2,6 +2,8 @@ import {
   canEndOrder,
   cashUnderReview,
   needsGcashVerification,
+  paymentGroup,
+  requiresPreviewOnly,
   isActiveOrder,
   isTerminalOrder,
   isCancelledOrRejected,
@@ -82,6 +84,7 @@ const viewIcons = {
 } as const;
 const activeStages = ["Queued", "Printing", "Ready for pickup"] as const;
 const historyStages = ["Collected", "Cancelled", "Rejected"] as const;
+const paymentStages = ["Awaiting payment", "Paid"] as const;
 const queueScopes = ["Active", "Payments", "History", "All orders"] as const;
 type QueueScope = (typeof queueScopes)[number];
 
@@ -105,6 +108,7 @@ export function Workspace({
   const busy = pending !== null;
   const lock = useRef(false);
   const shop = app.workspace;
+  const workspaceName = shop?.name ? `${shop.name}’s Workspace` : "Shop Workspace";
   const removed = !!shop?.deletedAt;
   const approved = shop?.registrationStatus === "approved";
   const shopView = approved ? "Shop profile" : "Business registration";
@@ -159,18 +163,23 @@ export function Workspace({
   const setColorMax = (value: string) => edit("colorMax", value);
   const remoteKey = JSON.stringify(ownerSnapshot(shop, app.user!));
   const [receivedKey, setReceivedKey] = useState(remoteKey);
+  const [step, setStep] = useState<RegistrationStep>(registrationSteps[0]);
   if (receivedKey !== remoteKey) {
     setReceivedKey(remoteKey);
     const remote: ReturnType<typeof ownerSnapshot> = JSON.parse(remoteKey);
     if (remote.shopId) {
       setForm(reconcileOwnerForm(form, remote));
       setConfirm(false);
+    } else if (form.shopId) {
+      setForm(remote);
+      setStep(registrationSteps[0]);
+      setConfirm(false);
     }
   }
-  const [step, setStep] = useState<RegistrationStep>(registrationSteps[0]);
   const review = step === registrationSteps[2];
   const [query, setQuery] = useState("");
   const [scope, setScope] = useState<QueueScope>("Active");
+  const [paymentFilter, setPaymentFilter] = useState<(typeof paymentStages)[number]>("Awaiting payment");
   const [statusFilter, setStatusFilter] = useState<Order["status"] | null>(
     null,
   );
@@ -282,12 +291,38 @@ export function Workspace({
     setConfirm(false);
     setNotice("Latest settings loaded. Your unsaved edits were discarded.");
   }
-  async function uploadPhoto(route: string) {
+  async function uploadPhoto(route: string, saveDraft = false) {
     const current = api.captureSession();
     const asset = await pickPhoto();
     if (!asset || !current()) return;
+    if (saveDraft && !shop) await save();
+    if (!current()) return;
     app.setWorkspace(await api.uploadFiles<Shop>([asset], route));
   }
+  async function editShopPhoto(photoId: string, cover = false) {
+    const suffix = cover ? "/cover" : "";
+    app.setWorkspace(await api.request<Shop>(`/workspace/photos/${photoId}${suffix}`, {
+      method: cover ? "PATCH" : "DELETE",
+    }));
+  }
+  const shopPhotos = (
+    <ShopPhotosPanel
+      shop={shop ? { ...app.shops.find((item) => item._id === shop._id), ...shop } : null}
+      pending={pending}
+      onAdd={() => void run("shop-photo", () => uploadPhoto("/workspace/photos", true))}
+      onMakeCover={(photoId) => void run(`cover-${photoId}`, () => editShopPhoto(photoId, true))}
+      onRemove={(photoId) => void run(photoId, () => editShopPhoto(photoId))}
+    />
+  );
+  const submissionBlocker =
+    busy ? (pending === "submit-registration" ? "Submitting your registration…" : "Wait for the current update to finish.") :
+    form.conflict ? "Reload the latest shop details before submitting." :
+    !shop ? "Save your business details first." :
+    !shop.coordinates ? "Pin your storefront on the map in Business details." :
+    !shop.gcashRecipient ? "Add your GCash business name and mobile number." :
+    !shop.gcashQr ? "Upload your GCash business QR." :
+    !hasOwnerIdPhotos(shop) ? "Upload both sides of your valid owner ID." :
+    !confirm ? "Check the confirmation box before submitting." : "";
   async function advance(o: Order, status: string) {
     const updated = await api.request<Order>(
       "/workspace/orders/" + o._id + "/status",
@@ -302,7 +337,7 @@ export function Workspace({
   }
   const scopedOrders = app.ownerOrders.filter((o) => {
     if (scope === "All orders") return true;
-    if (scope === "Payments") return o.status === "Awaiting payment";
+    if (scope === "Payments") return paymentGroup(o) === paymentFilter;
     if (scope === "History") return isTerminalOrder(o);
     return isActiveOrder(o) && o.status !== "Awaiting payment";
   });
@@ -412,8 +447,8 @@ export function Workspace({
           >
             <View style={[s.row, { paddingVertical: 18, marginBottom: 18 }]}>
               <Brand width={32} variant="reversed" />
-              <Text style={[s.fieldLabel, { color: colors.featureInk }]}>
-                Shop workspace
+              <Text style={[s.cardTitle, { color: colors.featureInk, fontSize: 21, flex: 1 }]}>
+                {workspaceName}
               </Text>
             </View>
             {availableViews.map((v) => (
@@ -491,9 +526,9 @@ export function Workspace({
             }}
           >
             <View style={s.between}>
-              <View style={s.row}>
+              <View style={[s.row, { flex: 1, paddingRight: 8 }]}>
                 <Brand width={30} />
-                <Text style={s.fieldLabel}>Shop workspace</Text>
+                <Text style={[s.cardTitle, { fontSize: 18, flex: 1 }]}>{workspaceName}</Text>
               </View>
               <LinkText onPress={() => router.push("/home")}>
                 Customer app
@@ -525,9 +560,6 @@ export function Workspace({
               <Text accessibilityRole="header" style={s.heading}>
                 {title}
               </Text>
-              {!id && view === "Orders" && !!shop?.name && (
-                <Text style={s.small}>{shop.name}</Text>
-              )}
             </View>
             {!id && view === "Orders" && approved && (
               <View style={s.row}>
@@ -537,6 +569,9 @@ export function Workspace({
               </View>
             )}
           </View>}
+          {!id && view === "Orders" && shop?.hidden && (
+            <Text style={s.small}>PaPrint has hidden your shop from customers. Existing orders are still available here.</Text>
+          )}
           {error || app.error ? (
             <Text accessibilityRole="alert" style={s.error}>
               {error || app.error}
@@ -718,15 +753,7 @@ export function Workspace({
                     <Button
                       title="Submit registration"
                       loading={pending === "submit-registration"}
-                      disabled={
-                        busy ||
-                        !confirm ||
-                        !shop ||
-                        !shop.coordinates ||
-                        !shop.gcashQr ||
-                        !hasOwnerIdPhotos(shop) ||
-                        form.conflict
-                      }
+                      disabled={Boolean(submissionBlocker)}
                       onPress={() =>
                         void run("submit-registration", async () => {
                           app.setWorkspace(
@@ -742,6 +769,11 @@ export function Workspace({
                         })
                       }
                     />
+                    {!!submissionBlocker && (
+                      <Text accessibilityLiveRegion="polite" style={[s.small, { color: colors.error }]}>
+                        {submissionBlocker}
+                      </Text>
+                    )}
                     <Button
                       title="Back to edit"
                       secondary
@@ -857,6 +889,7 @@ export function Workspace({
                       </Card>
                     )}
                   </View>
+                  {step === registrationSteps[0] && shopPhotos}
                   {step === registrationSteps[1] && (
                     <Button
                       title="Back to business details"
@@ -975,11 +1008,13 @@ export function Workspace({
                         key={order._id + ":" + f.upload}
                         style={{ gap: 8, paddingVertical: 6 }}
                       >
-                        {approved ? <PdfFilePreview id={f.upload} orderId={order._id} name={f.name}>
+                        {approved ? <PdfFilePreview id={f.upload} orderId={order._id} name={f.name}
+                          previewPages={requiresPreviewOnly(order) ? f.pages : undefined}>
                           <Text style={s.fieldLabel}>{f.name}</Text>
                         </PdfFilePreview> : <Text style={s.fieldLabel}>{f.name}</Text>}
                         {Platform.OS === "web" &&
                           order.status === "Printing" &&
+                          !requiresPreviewOnly(order) &&
                           approved &&
                           (pages ? (
                             <OwnerFilePrint
@@ -995,7 +1030,7 @@ export function Workspace({
                               range.
                             </Text>
                           ))}
-                        {approved && <OwnerFileDownload
+                        {approved && !requiresPreviewOnly(order) && <OwnerFileDownload
                           orderId={order._id}
                           fileId={f.upload}
                         />}
@@ -1252,22 +1287,24 @@ export function Workspace({
                   setStatusFilter(null);
                 }}
               />
-              {(scope === "Active" || scope === "History") && (
+              {scope !== "All orders" && (
                 <View
                   style={{ flexDirection: "row", flexWrap: "wrap", gap: 6 }}
                 >
-                  {(scope === "Active" ? activeStages : historyStages).map(
+                  {(scope === "Payments" ? paymentStages : scope === "Active" ? activeStages : historyStages).map(
                     (status) => {
-                      const selected = statusFilter === status;
-                      const count = scopedOrders.filter(
-                        (o) => o.status === status,
-                      ).length;
+                      const payment = status === "Awaiting payment" || status === "Paid";
+                      const selected = payment ? paymentFilter === status : statusFilter === status;
+                      const label = payment ? status : stage(status);
+                      const count = payment
+                        ? app.ownerOrders.filter((o) => paymentGroup(o) === status).length
+                        : scopedOrders.filter((o) => o.status === status).length;
                       return (
                         <Pressable
                           key={status}
                           accessibilityRole="button"
                           accessibilityLabel={
-                            stage(status) +
+                            label +
                             ", " +
                             count +
                             (count === 1 ? " order" : " orders")
@@ -1275,7 +1312,7 @@ export function Workspace({
                           accessibilityState={{ selected }}
                           aria-pressed={selected}
                           onPress={() =>
-                            setStatusFilter(selected ? null : status)
+                            payment ? setPaymentFilter(status) : setStatusFilter(selected ? null : status)
                           }
                           style={({ pressed }) => ({
                             flexGrow: 1,
@@ -1305,7 +1342,7 @@ export function Workspace({
                               },
                             ]}
                           >
-                            {stage(status)}
+                            {label}
                           </Text>
                         </Pressable>
                       );
@@ -1442,7 +1479,7 @@ export function Workspace({
                           : scope === "Active"
                             ? "No active orders"
                             : scope === "Payments"
-                              ? "No orders awaiting payment"
+                              ? paymentFilter === "Paid" ? "No paid orders" : "No orders awaiting payment"
                             : scope === "History"
                               ? "No past orders"
                               : "No orders yet"}
@@ -1463,14 +1500,7 @@ export function Workspace({
             </>
           ) : view === "Shop profile" && shop ? (
             <>
-              <ShopPhotosPanel shop={{ ...app.shops.find((item) => item._id === shop._id), ...shop }} pending={pending}
-                onAdd={() => void run("shop-photo", () => uploadPhoto("/workspace/photos"))}
-                onMakeCover={(id) => void run(`cover-${id}`, async () => {
-                  app.setWorkspace(await api.request<Shop>(`/workspace/photos/${id}/cover`, { method: "PATCH" }));
-                })}
-                onRemove={(id) => void run(id, async () => {
-                  app.setWorkspace(await api.request<Shop>(`/workspace/photos/${id}`, { method: "DELETE" }));
-                })} />
+              {shopPhotos}
               <ShopGcashSettings key={`${shop._id}:${shop.acceptsGcash}:${shop.gcashRecipient?.name}:${shop.gcashRecipient?.mobile}`}
                 shop={shop} busy={busy} save={(recipient) => void saveGcash(recipient)} uploadingQr={pending === "gcash-qr"}
                 uploadQr={() => void run("gcash-qr", () => uploadPhoto("/workspace/gcash-qr"))} />

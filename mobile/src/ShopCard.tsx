@@ -18,11 +18,13 @@ export function ShopCard({
   distance,
   from,
   preview = false,
+  coverSource,
 }: {
   shop: Shop;
   distance?: number | null;
   from?: string;
   preview?: boolean;
+  coverSource?: React.ComponentProps<typeof Image>["source"];
 }) {
   const s = useStyles();
   const { colors } = useAppearance();
@@ -40,7 +42,8 @@ export function ShopCard({
     <Card style={s.shopCard}>
       {cover && (
         <Image
-          source={shopPhotoUrl(shop._id, cover._id)}
+          source={coverSource ?? shopPhotoUrl(shop._id, cover._id)}
+          cachePolicy={coverSource ? "none" : undefined}
           contentFit="cover"
           accessibilityLabel={`Photo of ${shop.name}`}
           style={{

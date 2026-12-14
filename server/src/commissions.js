@@ -192,6 +192,7 @@ export function installCommissionAdmin(app) {
       _id: req.params.id,
       owner: { $ne: null },
       registrationStatus: "approved",
+      deletedAt: null,
     }).select("name deletedAt commissionRateBps");
     if (!req.commissionShop)
       throw fail(404, "Approved partner shop not found.");
@@ -204,6 +205,7 @@ export function installCommissionAdmin(app) {
     const shops = await Shop.find({
       owner: { $ne: null },
       registrationStatus: "approved",
+      deletedAt: null,
     })
       .select("name deletedAt commissionRateBps")
       .lean();

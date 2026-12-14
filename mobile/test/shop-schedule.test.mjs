@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
   parseShopHours,
-  pickupTimes,
+  pickupWindows,
   withinShopHours,
 } from "../src/shopSchedule.mjs";
 
@@ -16,15 +16,14 @@ test("pickup choices follow the Philippine week, opening time and exclusive clos
   assert.equal(withinShopHours(schedule, manila("2026-12-14T08:09")), false);
   assert.equal(withinShopHours(schedule, manila("2026-12-14T08:10")), true);
   assert.equal(withinShopHours(schedule, manila("2026-12-14T18:00")), false);
-  assert.deepEqual(pickupTimes(schedule, "2026-12-13", 0), []);
-  assert.deepEqual(pickupTimes(schedule, "2026-12-14", 0).slice(0, 2), [
-    manila("2026-12-14T08:10"),
-    manila("2026-12-14T08:15"),
+  assert.deepEqual(pickupWindows(schedule, manila("2026-12-13T00:00"), 0), []);
+  assert.deepEqual(pickupWindows(schedule, manila("2026-12-14T00:00"), 0), [
+    { start: manila("2026-12-14T08:10"), end: manila("2026-12-14T18:00") },
   ]);
-  assert.deepEqual(
-    pickupTimes(schedule, "2026-12-12", manila("2026-12-12T11:30")),
-    [manila("2026-12-12T11:45")],
-  );
+  const saturday = manila("2026-12-12T00:00");
+  const lastMinute = manila("2026-12-12T11:59");
+  assert.equal(pickupWindows(schedule, saturday, lastMinute - 1).length, 1);
+  assert.deepEqual(pickupWindows(schedule, saturday, lastMinute), []);
 });
 
 test("daily, overnight and unknown opening hours are handled explicitly", () => {
@@ -39,5 +38,18 @@ test("daily, overnight and unknown opening hours are handled explicitly", () => 
   assert.equal(withinShopHours(night, manila("2026-12-12T01:59")), true);
   assert.equal(withinShopHours(night, manila("2026-12-12T02:00")), false);
   assert.equal(parseShopHours("Call ahead"), null);
-  assert.deepEqual(pickupTimes(null, "2026-12-14", 0), []);
+  assert.deepEqual(pickupWindows(null, manila("2026-12-14T00:00"), 0), []);
+});
+
+test("an overnight shop can take exact-minute pickups on both sides of its daily break", () => {
+  const schedule = parseShopHours("8 PM–2 AM");
+  const midnight = manila("2026-12-12T00:00");
+  assert.deepEqual(pickupWindows(schedule, midnight, midnight), [
+    { start: midnight, end: manila("2026-12-12T02:00") },
+    { start: manila("2026-12-12T20:00"), end: manila("2026-12-13T00:00") },
+  ]);
+  assert.equal(
+    pickupWindows(schedule, midnight, manila("2026-12-12T02:00")).length,
+    1,
+  );
 });

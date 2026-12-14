@@ -89,6 +89,7 @@ export const Shop = model(
       estimate: String,
       rating: Number,
       open: Boolean,
+      hidden: { type: Boolean, default: false },
       deletedAt: Date,
       deletedBy: { type: Schema.Types.ObjectId, ref: "User", select: false },
       accent: String,
@@ -149,6 +150,8 @@ export const Upload = model(
   new Schema({
     owner: { type: String, required: true },
     name: String,
+    printName: String,
+    digest: String,
     path: String,
     size: Number,
     pages: Number,

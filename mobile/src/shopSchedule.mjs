@@ -9,7 +9,6 @@ const dayNames = [
   "saturday",
 ];
 const allDays = days.map((_, index) => index);
-const dayMs = 86_400_000;
 const manilaOffset = 8 * 3_600_000;
 
 /** @typedef {{ start: number, end: number } | null} Window */
@@ -104,19 +103,26 @@ export function withinShopHours(schedule, timestamp) {
   );
 }
 
-/** @param {Window[] | null} schedule @param {string} date @param {number} now */
-export function pickupTimes(schedule, date, now) {
-  const start = Date.parse(`${date}T00:00:00+08:00`);
-  if (!schedule || !Number.isFinite(start)) return [];
-  const weekday = new Date(start + manilaOffset).getUTCDay();
-  const first = schedule[weekday]?.start;
-  const options = new Set(Array.from({ length: 96 }, (_, index) => index * 15));
-  if (first !== undefined) options.add(first);
-  return [...options]
-    .sort((a, b) => a - b)
-    .map((minute) => start + minute * 60_000)
-    .filter(
-      (time) =>
-        time > now && time < start + dayMs && withinShopHours(schedule, time),
-    );
+/** Remaining opening windows on one Manila calendar day, with exclusive ends.
+ * @param {Window[] | null} schedule @param {number} midnight @param {number} now */
+export function pickupWindows(schedule, midnight, now) {
+  if (!schedule || !Number.isFinite(midnight)) return [];
+  const weekday = new Date(midnight + manilaOffset).getUTCDay();
+  const today = schedule[weekday],
+    previous = schedule[(weekday + 6) % 7];
+  const ranges = [];
+  if (previous && previous.end > 1440)
+    ranges.push({ start: 0, end: previous.end - 1440 });
+  if (today) {
+    const end = Math.min(today.end, 1440);
+    if (ranges.length && ranges[0].end >= today.start)
+      ranges[0].end = Math.max(ranges[0].end, end);
+    else ranges.push({ start: today.start, end });
+  }
+  return ranges
+    .map(({ start, end }) => ({
+      start: midnight + start * 60_000,
+      end: midnight + end * 60_000,
+    }))
+    .filter(({ end }) => end - 60_000 > now);
 }

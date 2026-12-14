@@ -6,6 +6,7 @@ import { installCashReviewAdmin } from "./cash-confirmations.js";
 import { installGcashAdmin } from "./gcash-payments.js";
 import { installShopPhotoEditor, sendGcashQr, sendOwnerIdPhoto } from "./shop-photos.js";
 import { installShopDetailsAdmin, shopPrivateDetails } from "./shop-details.js";
+import { removeShop } from "./shop-removal.js";
 const fail = (status, message) => Object.assign(new Error(message), { status });
 export const safeRegistration = (shop) =>
   shop && {
@@ -40,11 +41,26 @@ export function installAdmin(app, { auth, fileStorage, allowLegacyCashBookings, 
   };
   installShopDetailsAdmin(app, { registration, safe: safeRegistration, checkEmailDomain });
   installShopPhotoEditor(app, { root: "/api/admin/shops/:id/photos", access: [registration], safe: safeRegistration, fileStorage });
+  app.patch("/api/admin/shops/:id/visibility", registration, async (req, res) => {
+    const parsed = z.object({ hidden: z.boolean() }).strict().safeParse(req.body);
+    if (!parsed.success) throw fail(400, "Choose whether customers can see this shop.");
+    const shop = await Shop.findOneAndUpdate(
+      { _id: req.shop.id, deletedAt: null, registrationStatus: "approved" },
+      { $set: parsed.data, $inc: { __v: 1 } },
+      { new: true },
+    ).select(`${shopPrivateDetails} +photos.path`);
+    if (!shop) throw fail(409, "Only approved shops can change customer visibility.");
+    res.json(safeRegistration(shop));
+  });
   app.get("/api/admin/shops", async (req, res) => {
     const status = z
-      .enum(["submitted", "approved", "rejected", "draft"])
+      .enum(["submitted", "approved", "rejected", "draft", "removed"])
       .safeParse(req.query.status || "submitted");
     if (!status.success) throw fail(400, "Invalid registration status.");
+    if (status.data === "removed") {
+      return res.json(await Shop.find({ deletedAt: { $ne: null } })
+        .select("name deletedAt").sort({ _id: -1 }));
+    }
     res.json(
       (
         await Shop.find({
@@ -61,18 +77,17 @@ export function installAdmin(app, { auth, fileStorage, allowLegacyCashBookings, 
       ).map(safeRegistration),
     );
   });
-  app.get("/api/admin/shops/:id", registration, (req, res) =>
-    res.json(safeRegistration(req.shop)),
-  );
-  app.delete("/api/admin/shops/:id", registration, async (req, res) => {
-    // Keep the shop reference and owner linkage for orders already placed.
-    await Shop.updateOne(
-      { _id: req.shop.id, deletedAt: null },
-      {
-        $set: { deletedAt: new Date(), deletedBy: req.user.id, open: false },
-        $inc: { __v: 1 },
-      },
-    );
+  app.get("/api/admin/shops/:id", async (req, res, next) => {
+    if (!/^[a-f\d]{24}$/i.test(req.params.id)) throw fail(400, "Invalid shop.");
+    const removed = await Shop.findOne({ _id: req.params.id, deletedAt: { $ne: null } })
+      .select("name deletedAt");
+    if (removed) return res.json(removed);
+    await registration(req, res, next);
+  }, (req, res) => res.json(safeRegistration(req.shop)));
+  app.delete("/api/admin/shops/:id", async (req, res) => {
+    if (!/^[a-f\d]{24}$/i.test(req.params.id)) throw fail(400, "Invalid shop.");
+    if (!(await Shop.exists({ _id: req.params.id }))) throw fail(404, "Shop not found.");
+    await removeShop(req.params.id, req.user.id, fileStorage);
     res.json({ ok: true });
   });
   app.get("/api/admin/location-requests", async (req, res) => {

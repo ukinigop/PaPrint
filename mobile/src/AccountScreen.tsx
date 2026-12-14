@@ -190,7 +190,7 @@ export function AccountScreen({
       }
     }
     if (signup && !agree) {
-      setError("Please read and acknowledge the preview data notice.");
+      setError("Please read and acknowledge the data and privacy notice.");
       return;
     }
     lock.current = true;
@@ -609,7 +609,7 @@ export function AccountScreen({
                           {agree ? "☑" : "☐"}
                         </Text>
                         <Text style={[s.small, { flex: 1 }]}>
-                          I acknowledge how this preview uses my data.
+                          I acknowledge how PaPrint uses my data.
                         </Text>
                       </Pressable>
                       <LinkText onPress={() => setPrivacy(!privacy)}>
@@ -620,8 +620,7 @@ export function AccountScreen({
                           <Text style={s.body}>
                             PaPrint saves your account details, settings, and
                             orders. Files are accessible to your account and the
-                            assigned shop. Use sample documents when trying this
-                            MVP.
+                            assigned shop.
                           </Text>
                         </Card>
                       )}

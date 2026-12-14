@@ -22,9 +22,9 @@ import { submitGcashReference } from "./gcash-payments.js";
 import { gcashCommissionRateBps } from "./commissions.js";
 import { bookingSchema, price } from "./domain.js";
 import { installMaps } from "./maps.js";
-import { installPdfPreview } from "./pdf-preview.js";
+import { installPdfPreview, requiresPreviewOnly } from "./pdf-preview.js";
 import { installPublicShopPhotos, sendGcashQr } from "./shop-photos.js";
-import { installChunkedPdfUploads, maxPdfBytes, pdfPageCount, uploadSummary } from "./pdf-uploads.js";
+import { installChunkedPdfUploads, maxPdfBytes, preparePrintFile, uploadSummary } from "./pdf-uploads.js";
 import { confirmShopCash, disputeCashPickup, finalizeDueCash, installCashSweep, reportCashPickup } from "./cash-confirmations.js";
 import { confirmPickup, finalizeDuePickups } from "./pickup-confirmations.js";
 
@@ -96,7 +96,7 @@ export function createApp({
       ) throw fail(403, "Finish your profile before using PaPrint.");
       if (
         req.user.role === "shop" &&
-        (await Shop.findById(req.user.id))?.registrationStatus !== "approved"
+        !(await Shop.exists({ _id: req.user.id, registrationStatus: "approved", deletedAt: null }))
       )
         throw fail(403, "Shop approval required.");
       next();
@@ -115,7 +115,7 @@ export function createApp({
   const merchant = async (req, res, next) => {
     if (req.user.role !== "shop") throw fail(403, "Shop access required.");
     const shop = await Shop.findById(req.user.id);
-    if (!shop || shop.registrationStatus !== "approved")
+    if (!shop || shop.deletedAt || shop.registrationStatus !== "approved")
       throw fail(403, "Shop approval required.");
     next();
   };
@@ -171,7 +171,7 @@ export function createApp({
       const shop = await Shop.findById(validId(req.body.shopId)).select(
         publicShop.select,
       );
-      if (!shop) throw fail(404, "Shop not found.");
+      if (!shop || shop.deletedAt) throw fail(404, "Shop not found.");
       if (shop.registrationStatus !== "approved")
         throw fail(403, "Shop approval required.");
       res.json({ token: sign({ id: shop.id, role: "shop" }), shop });
@@ -180,6 +180,7 @@ export function createApp({
   app.get("/api/shops", auth, async (req, res) => {
     const shops = await Shop.find({
       deletedAt: null,
+      hidden: { $ne: true },
       $or: [
         { registrationStatus: "approved" },
         { registrationStatus: { $exists: false } },
@@ -254,27 +255,31 @@ export function createApp({
     customer,
     upload.array("files", 5),
     async (req, res) => {
-      if (!req.files?.length) throw fail(400, "Choose at least one PDF file.");
+      if (!req.files?.length) throw fail(400, "Choose at least one file.");
       if (req.files.reduce((sum, file) => sum + file.size, 0) > maxDirectUploadBytes)
         throw fail(
           400,
           "Upload files one at a time so the request stays within the upload limit.",
         );
       const prepared = [];
-      for (const file of req.files)
-        prepared.push({ file, pages: await pdfPageCount(file.originalname, file.buffer) });
+      for (const file of req.files) {
+        const normalized = await preparePrintFile(file.originalname, file.buffer);
+        prepared.push({ ...normalized, size: file.size });
+      }
       const written = [],
         records = [];
       try {
-        for (const { file, pages } of prepared) {
-          const location = await fileStorage.put(file.buffer);
+        for (const { bytes, name, pages, printName, size, digest } of prepared) {
+          const location = await fileStorage.put(bytes);
           written.push(location);
           records.push(
             await Upload.create({
               owner: req.user.id,
-              name: file.originalname.slice(0, 180),
+              name,
+              printName,
+              digest,
               path: location,
-              size: file.size,
+              size,
               pages,
             }),
           );
@@ -295,7 +300,7 @@ export function createApp({
       throw fail(400, "Check your shop, files, and printing settings.");
     const data = parsed.data;
     const shop = await Shop.findById(data.shopId).select("+commissionRateBps +gcashRecipient +gcashQr");
-    if (!shop || shop.deletedAt)
+    if (!shop || shop.deletedAt || shop.hidden)
       throw fail(404, "This shop is no longer available.");
     if (shop.registrationStatus !== "approved")
       throw fail(409, "This shop is not accepting orders yet.");
@@ -324,10 +329,17 @@ export function createApp({
     const valid = bookingSchema.safeParse(req.body);
     if (!valid.success)
       throw fail(400, "Check your shop, files, and printing settings.");
-    const existing = await Order.findOne({
+    const booking = {
       customer: req.user.id,
       requestKey: valid.data.requestKey,
-    }).populate(publicShop);
+    };
+    const findBooking = async () => {
+      const order = await Order.findOne(booking).populate(publicShop);
+      if (order && (!order.shop || order.shop.deletedAt))
+        throw fail(404, "This shop is no longer available.");
+      return order;
+    };
+    const existing = await findBooking();
     if (existing) return res.json(existing);
     const { data, shop, files, pages, amount, amountMax } = await prepare(req);
     const gcash = shop.acceptsGcash;
@@ -352,7 +364,7 @@ export function createApp({
         amountMax: amountMax ?? null,
         pages,
       });
-    if (!(await Shop.exists({ _id: shop.id, deletedAt: null })))
+    if (!(await Shop.exists({ _id: shop.id, deletedAt: null, hidden: { $ne: true } })))
       throw fail(404, "This shop is no longer available.");
     const rate = gcash ? gcashCommissionRateBps : shop.commissionRateBps;
     const account = req.user.account ? await User.findById(req.user.id).select("name").lean() : null;
@@ -388,6 +400,10 @@ export function createApp({
         } : {}),
         pickupCode: String(randomInt(100000, 1000000)),
       });
+      if (!(await Shop.exists({ _id: shop.id, deletedAt: null, hidden: { $ne: true } }))) {
+        await order.deleteOne();
+        throw fail(404, "This shop is no longer available.");
+      }
       res.status(201).json(
         await order.populate({
           path: "shop",
@@ -395,13 +411,11 @@ export function createApp({
         }),
       );
     } catch (error) {
-      if (error.code === 11000)
-        return res.json(
-          await Order.findOne({
-            customer: req.user.id,
-            requestKey: data.requestKey,
-          }).populate(publicShop),
-        );
+      if (error.code === 11000) {
+        const existing = await findBooking();
+        if (!existing) throw fail(409, "This order is no longer available.");
+        return res.json(existing);
+      }
       throw error;
     }
   });
@@ -420,8 +434,9 @@ export function createApp({
         : { customer: req.user.id };
     await finalizeDueCash(filter);
     await finalizeDuePickups(filter);
+    const orders = await Order.find(filter).sort({ createdAt: -1 }).populate(publicShop);
     res.set("Cache-Control", "private, no-store").json(
-      await Order.find(filter).sort({ createdAt: -1 }).populate(publicShop),
+      orders.filter((order) => order.shop && !order.shop.deletedAt),
     );
   });
   app.get("/api/orders/:id/files/:fileId", auth, async (req, res) => {
@@ -430,11 +445,14 @@ export function createApp({
       !order ||
       (req.user.role === "shop"
         ? String(order.shop) !== req.user.id
-        : order.customer !== req.user.id)
+        : order.customer !== req.user.id) ||
+      !(await Shop.exists({ _id: order.shop, deletedAt: null }))
     )
       throw fail(404, "Order not found.");
     if (!order.files.some((f) => String(f.upload) === req.params.fileId))
       throw fail(404, "File not found.");
+    if (req.user.role === "shop" && requiresPreviewOnly(order))
+      throw fail(403, "Only page previews are available until payment is verified.");
     const file = await Upload.findById(validId(req.params.fileId));
     if (!file) throw fail(404, "File not found.");
     await sendPrivatePdf(res, fileStorage, file);
@@ -462,7 +480,8 @@ export function createApp({
     const order = await Order.findOne({
       _id: validId(req.params.id), customer: req.user.id, status: "Awaiting payment", paymentMethod: "gcash",
     }).select("+gcashQr.path");
-    await sendGcashQr(res, fileStorage, order?.gcashQr);
+    const available = order && (await Shop.exists({ _id: order.shop, deletedAt: null }));
+    await sendGcashQr(res, fileStorage, available ? order.gcashQr : null);
   });
   app.post("/api/orders/:id/dispute-cash", auth, merchant, async (req, res) => {
     res.json(await disputeCashPickup(req.user.id, req.user.id, req.params.id, req.body));
@@ -515,7 +534,7 @@ export function createApp({
     res.status(status).json({
       message:
         error instanceof multer.MulterError
-          ? `This upload request accepts up to ${maxDirectUploadBytes / 1024 / 1024} MB. Use the latest PaPrint app for larger PDFs.`
+          ? `This upload request accepts up to ${maxDirectUploadBytes / 1024 / 1024} MB. Use the latest PaPrint app for larger files.`
           : error.name === "VersionError"
             ? "Registration changed. Refresh and try again."
             : status === 500

@@ -335,7 +335,14 @@ test("an assigned shop can review the request before quoting and can print after
       .patch(`${workspace}/status`)
       .set(auth(owner))
       .send({ status: "Printing" });
-  await download().expect(200);
+  await download().expect(403);
+  const preview = (page, account = owner) =>
+    download(account).query({ previewPage: page });
+  await preview(1, otherOwner).expect(404);
+  await preview(0).expect(400);
+  const image = await preview(1).expect(200).expect("Cache-Control", "private, no-store");
+  assert.match(image.body.uri, /^data:image\/jpeg;base64,\/9j/);
+  assert.equal(Math.max(image.body.width, image.body.height), 1440);
   await download(otherOwner).expect(404);
   await request(app)
     .get(`${customerRoute}/files/${order.files[0].upload}`)
@@ -373,6 +380,7 @@ test("an assigned shop can review the request before quoting and can print after
     .expect(200);
   await start().expect(409);
   await report().expect(200);
+  await download().expect(403);
   await start().expect(409);
   const paid = (
     await request(app)

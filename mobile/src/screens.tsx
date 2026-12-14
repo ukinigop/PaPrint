@@ -64,7 +64,7 @@ import { useApp } from "./state";
 import * as api from "./api";
 import type { Order } from "./types";
 import { Workspace } from "./Workspace";
-import { StaleSessionError, uploadBatch, placeBooking } from "./customerFlow";
+import { duplicateFileIds, StaleSessionError, uploadBatch, placeBooking } from "./customerFlow";
 import { mobileNumberMessage, validPhone } from "./accountValidation";
 import { useQuote } from "./useQuote";
 import { ShopGallery } from "./ShopGallery";
@@ -111,7 +111,7 @@ function Frame({
   const { height } = useWindowDimensions();
   const sticky = !!footer && height >= 520;
   const Content = fill ? View : ScrollView;
-  const padding = { paddingHorizontal: fill ? 12 : 20, paddingTop: fill ? 8 : 16, gap: fill ? 10 : 18, paddingBottom: fill ? 10 : sticky ? 18 : 28 };
+  const padding = { paddingHorizontal: 20, paddingTop: 16, gap: 18, paddingBottom: fill ? 10 : sticky ? 18 : 28 };
   const errorNotice = app.error ? (
     <View accessibilityRole="alert" style={[s.error, { alignItems: "center" }]}>
       <Text style={{ flex: 1, color: colors.error }}>{app.error}</Text>
@@ -131,7 +131,7 @@ function Frame({
       edges={tab ? ["top", "left", "right"] : undefined}
     >
       <KeyboardAvoidingView
-        style={[s.app, fill && { maxWidth: 920, minHeight: 0 }]}
+        style={[s.app, fill && { minHeight: 0 }]}
         behavior={Platform.OS === "ios" ? "padding" : undefined}
       >
         <Content
@@ -250,11 +250,14 @@ function OrderCard({
   const s = useStyles();
   const { colors } = useAppearance();
   const ready = order.status === "Ready for pickup";
+  const fileName = order.files[0]?.name || "Documents";
   return (
     <MotionCardPressable
       accessibilityRole="button"
       accessibilityLabel={
-        "View order " +
+        "View order for " +
+        fileName +
+        ", " +
         orderCode(order._id) +
         ", " +
         order.shop.name +
@@ -267,21 +270,21 @@ function OrderCard({
     >
       <Card>
         <View style={[s.between, { flexWrap: "wrap" }]}>
-          <View style={s.row}>
-            <Feather name="file-text" size={18} color={colors.primary} />
-            <Text style={[s.fieldLabel, { letterSpacing: 0.5 }]}>
-              {orderCode(order._id)}
-            </Text>
-          </View>
+          <Text style={[s.cardTitle, { flexGrow: 1, flexShrink: 1, flexBasis: 160 }]} numberOfLines={2}>
+            {fileName}
+            {order.files.length > 1 ? ` +${order.files.length - 1} more` : ""}
+          </Text>
           <Pill
             tone={
               order.status === "Ready for pickup"
-                ? "positive"
+                ? "solid"
                 : order.status === "Rejected"
                   ? "negative"
                   : isTerminalOrder(order)
                     ? "neutral"
-                    : "primary"
+                    : order.status === "Queued" || order.status === "Printing"
+                      ? "neutral"
+                      : "primary"
             }
           >
             {cashUnderReview(order) || order.status === "Awaiting payment" || order.status === "Awaiting quote" ? paymentLabel(order) : stage(order.status)}
@@ -289,7 +292,7 @@ function OrderCard({
         </View>
         <View style={{ gap: 3 }}>
           <View style={s.between}>
-            <Text style={s.cardTitle}>{order.shop.name}</Text>
+            <Text style={s.fieldLabel}>{order.shop.name}</Text>
             <Feather
               name="chevron-right"
               size={18}
@@ -298,8 +301,7 @@ function OrderCard({
             />
           </View>
           <Text style={s.small} numberOfLines={2}>
-            {order.files[0]?.name || "Documents"}
-            {order.files.length > 1 ? ` +${order.files.length - 1} more` : ""}
+            {orderCode(order._id)}
           </Text>
         </View>
         <Text style={s.small}>
@@ -331,7 +333,8 @@ function Home() {
   const active =
     activeOrders.find((order) => order.status === "Ready for pickup") ||
     activeOrders[0];
-  const resume = !!draft.shop && draft.files.length > 0;
+  const draftShop = shops.find((shop) => shop._id === draft.shop?._id);
+  const resume = !!draftShop?.open && draft.files.length > 0;
   const partner =
     shops.find((shop) => shop.open && user?.savedShops?.includes(shop._id)) ||
     shops.find((shop) => shop.open) ||
@@ -389,7 +392,7 @@ function Home() {
               </Text>
               <Text style={[s.small, { color: colors.featureMuted }]}>
                 {resume
-                  ? `${draft.shop?.name} · ${draft.files.length} ${draft.files.length === 1 ? "file" : "files"}`
+                  ? `${draftShop.name} · ${draft.files.length} ${draft.files.length === 1 ? "file" : "files"}`
                   : "Choose a partner shop"}
               </Text>
             </View>
@@ -626,6 +629,7 @@ function ShopDetails({ id, from }: { id: string; from?: string }) {
       </Frame>
     );
   const sameShop = app.draft.shop?._id === shop._id;
+  const draftShop = app.shops.find((item) => item._id === app.draft.shop?._id);
   const hasFiles = app.draft.files.length > 0;
   const transferKey = shop._id + ":" + app.draft.requestKey;
   const switching = hasFiles && !sameShop && switchRequest === transferKey;
@@ -650,13 +654,13 @@ function ShopDetails({ id, from }: { id: string; from?: string }) {
         <View style={{ gap: 8 }}>
           {switching && shop.open && (
             <Text accessibilityLiveRegion="polite" style={s.body}>
-              Move your draft from {app.draft.shop?.name} to {shop.name}? Your
-              files and settings carry over. This shop sets the price.
+              Move your draft to {shop.name}? Your files and print settings carry over.
+              Choose a new pickup time for this shop.
             </Text>
           )}
           {shop.open ? (
             <View style={{ flexDirection: "row", gap: 8 }}>
-              {switching && (
+              {switching && draftShop?.open && (
                 <View style={{ flex: 1 }}>
                   <Button
                     secondary
@@ -680,7 +684,7 @@ function ShopDetails({ id, from }: { id: string; from?: string }) {
                   onPress={startBooking}
                 />
               </View>
-              {sameShop && hasFiles && <View style={{ flex: 1 }}>
+              {hasFiles && (sameShop || (switching && !draftShop?.open)) && <View style={{ flex: 1 }}>
                 <Button secondary title="Submit new order" onPress={() => {
                   app.startNewOrder(shop);
                   router.push("/upload");
@@ -766,6 +770,7 @@ function FileRows({ busy = false }: { busy?: boolean }) {
   const s = useStyles();
   const { colors } = useAppearance();
   const { draft, setDraft } = useApp();
+  const duplicates = duplicateFileIds(draft.files);
   return (
     <>
       {draft.files.map((f, index) => (
@@ -794,10 +799,13 @@ function FileRows({ busy = false }: { busy?: boolean }) {
               {f.pages} {f.pages === 1 ? "page" : "pages"} ·{" "}
               {Math.ceil(f.size / 1024).toLocaleString()} KB
             </Text>
+            {duplicates.has(f._id) && (
+              <Text style={[s.small, { color: colors.error, fontWeight: "700" }]}>Duplicate</Text>
+            )}
           </PdfFilePreview>
           <Pressable
             accessibilityRole="button"
-            accessibilityLabel={"Remove " + f.name}
+            accessibilityLabel={(duplicates.has(f._id) ? "Remove duplicate " : "Remove ") + f.name}
             disabled={busy}
             accessibilityState={{ disabled: busy }}
             onPress={() =>
@@ -838,6 +846,7 @@ function Upload() {
   const [filePercent, setFilePercent] = useState(0);
   if (!app.draft.shop) return <Redirect href="/shops" />;
   const count = app.draft.files.length;
+  const hasDuplicates = duplicateFileIds(app.draft.files).size > 0;
   async function upload(assets: DocumentPicker.DocumentPickerAsset[]) {
     const current = api.captureSession();
     const key = app.draft.requestKey;
@@ -863,7 +872,7 @@ function Upload() {
   async function pick() {
     const current = api.captureSession();
     const result = await DocumentPicker.getDocumentAsync({
-      type: "application/pdf",
+      type: ["application/pdf", "image/jpeg", "image/png", "image/webp"],
       multiple: true,
       base64: false,
       copyToCacheDirectory: true,
@@ -871,10 +880,10 @@ function Upload() {
     if (!current()) throw new StaleSessionError();
     if (result.canceled) return;
     if (result.assets.length + app.draft.files.length > 5)
-      throw new Error("Choose up to 5 PDFs per order.");
+      throw new Error("Choose up to 5 files per order.");
     if (result.assets.some((f) => (f.size || 0) > app.maxUploadBytes))
       throw new Error(
-        "Each PDF must be " +
+        "Each file must be " +
           app.maxUploadBytes / 1024 / 1024 +
           " MB or smaller.",
       );
@@ -888,12 +897,24 @@ function Upload() {
       backLabel="Shop details"
       subtitle={app.draft.shop.name}
       footer={
-        count > 0 && !remaining.length ? (
-          <Button
-            title="Continue to options"
-            disabled={busy}
-            onPress={() => router.push("/options")}
-          />
+        count > 0 && (hasDuplicates || !remaining.length) ? (
+          <View style={{ gap: 10 }}>
+            {hasDuplicates && (
+              <View accessibilityRole="alert" accessibilityLiveRegion="polite"
+                style={[s.row, { alignItems: "flex-start", padding: 12, borderRadius: 12, backgroundColor: colors.errorSurface }]}>
+                <Feather name="alert-circle" size={18} color={colors.error} />
+                <Text style={[s.small, { flex: 1, color: colors.error }]}>
+                  <Text style={{ fontWeight: "700" }}>This file has already been uploaded. </Text>
+                  Click the “X” button to delete the duplicate, or adjust the number of copies in Options if you need multiple copies.
+                </Text>
+              </View>
+            )}
+            {!remaining.length && <Button
+              title="Continue to options"
+              disabled={busy}
+              onPress={() => router.push("/options")}
+            />}
+          </View>
         ) : undefined
       }
     >
@@ -908,10 +929,11 @@ function Upload() {
           }}
         >
           <Art name="upload" size={40} />
-          <Text style={s.cardTitle}>Select your PDFs</Text>
+          <Text style={s.cardTitle}>Select your files</Text>
           <Text style={s.small}>
-            PDF · up to 5 files · {app.maxUploadBytes / 1024 / 1024} MB each
+            PDF, JPG, PNG, or WebP · up to 5 files · {app.maxUploadBytes / 1024 / 1024} MB each
           </Text>
+          <Text style={s.small}>Each image prints as one page.</Text>
           <View style={{ alignSelf: "stretch" }}>
             <Button
               title={
@@ -928,7 +950,7 @@ function Upload() {
           <Text style={s.cardTitle}>{fileCount(count)} selected</Text>
           {count > 1 && (
             <Text style={s.small}>
-              Page ranges run across these PDFs in the order shown.
+              Page ranges run across these files in the order shown.
             </Text>
           )}
           <FileRows busy={busy} />
@@ -945,7 +967,7 @@ function Upload() {
                 onPress={() => void run(pick)}
               />
               <Text style={s.small}>
-                Up to 5 PDFs · {app.maxUploadBytes / 1024 / 1024} MB each
+                Up to 5 files · {app.maxUploadBytes / 1024 / 1024} MB each
               </Text>
             </>
           )}
@@ -956,7 +978,7 @@ function Upload() {
           <UploadProgress {...progress} />
           {filePercent > 0 && (
             <Text style={s.small}>
-              {filePercent < 100 ? `${filePercent}% of current PDF sent` : "Checking PDF…"}
+              {filePercent < 100 ? `${filePercent}% of current file sent` : "Checking file…"}
             </Text>
           )}
         </>
@@ -1330,14 +1352,28 @@ function Review({ amount, amountMax }: { amount: string; amountMax?: string }) {
       }
     >
       <Card>
-        <Text style={s.cardTitle}>Pickup</Text>
+        <View style={s.row}>
+          <Feather name="calendar" size={20} color={colors.primary} />
+          <Text style={s.cardTitle}>Pickup date & time</Text>
+        </View>
         <PickupSlots schedule={schedule} now={now} value={draft.pickupTime ?? ""} disabled={busy}
           onChange={(pickupTime) => app.setDraft((current) => ({ ...current, pickupTime }))} />
-        {pickupAt && pickupValid && <Pair label="Selected pickup" value={pickupTimeLabel(pickupAt)} />}
-        <Text style={s.small}>Pickup times use Philippine time. Wait for the shop to mark the order ready before collecting.</Text>
-        {!!draft.pickupTime && !pickupValid && <Text accessibilityRole="alert" style={s.error}>
-          Choose a future pickup time during the shop’s opening hours.
-        </Text>}
+        {pickupAt && pickupValid && (
+          <View style={[s.row, { padding: 12, borderRadius: 12, backgroundColor: colors.successSurface }]}>
+            <Feather name="check-circle" size={18} color={colors.success} />
+            <Text style={[s.fieldLabel, { color: colors.success, flex: 1 }]} accessibilityLiveRegion="polite">
+              {pickupTimeLabel(pickupAt)}
+            </Text>
+          </View>
+        )}
+        {!!draft.pickupTime && !pickupValid && (
+          <Text accessibilityRole="alert" style={s.error}>
+            {pickupAt && Date.parse(pickupAt) <= now
+              ? "That pickup time has passed. Enter a later time."
+              : "Enter a pickup time during shop hours, before closing."}
+          </Text>
+        )}
+        <Text style={s.small}>Wait for the shop to mark your order ready before collecting.</Text>
       </Card>
       <Card>
         <View style={s.between}>
@@ -1671,6 +1707,9 @@ function OrderDetails({ id, from }: { id: string; from?: string }) {
           order.
         </Text>
       ) : null}
+      {!order.shop.hidden && (
+        <BookmarkButton shopId={order.shop._id} name={order.shop.name} labeled />
+      )}
     </Frame>
   );
 }
@@ -1773,8 +1812,8 @@ function Profile() {
         <View style={{ gap: 16 }}>
           <Text style={s.cardTitle}>Printing with PaPrint</Text>
           <Text style={s.body}>
-            Choose a shop, upload an unlocked PDF, set your print options, then
-            place an order. Pay the shop when you collect your prints.
+            Choose a shop, upload your files, and set your print options.
+            The shop will send a quote before you pay.
           </Text>
           <Text style={s.body}>
             Track your order from Preparing to Printing to Ready for pickup.
@@ -1787,17 +1826,12 @@ function Profile() {
       )}
       {section === "Terms & privacy" && (
         <View style={{ gap: 16 }}>
-          <Text style={s.cardTitle}>Preview data notice</Text>
+          <Text style={s.cardTitle}>Data &amp; privacy notice</Text>
           <Text style={s.body}>
             Account details, preferences and orders are stored for this app.
-            Your PDFs are private to your account and the assigned shop. Owner
-            owner ID photos and previously submitted registration documents are available to the shop owner and
+            Your print files are private to your account and the assigned shop. Owner
+            ID photos and previously submitted registration documents are available to the shop owner and
             authorized reviewers.
-          </Text>
-          <Text style={s.small}>
-            This is an MVP preview. Formal service terms, retention rules and
-            account deletion support still need to be finalized before public
-            launch.
           </Text>
         </View>
       )}
@@ -1895,6 +1929,21 @@ function Profile() {
     </Frame>
   );
 }
+function UnavailableDraft() {
+  const s = useStyles();
+  const app = useApp();
+  return (
+    <Frame title="Choose another shop" back="/home" backLabel="Print">
+      <Card>
+        <Text style={s.body}>This shop is no longer taking print requests.</Text>
+        {!!app.draft.files.length && (
+          <Text style={s.small}>You can move your files and print settings to another shop.</Text>
+        )}
+        <Button title="Find an open shop" onPress={() => router.replace({ pathname: "/shops", params: { view: "open" } })} />
+      </Card>
+    </Frame>
+  );
+}
 function AccountRoute() {
   const params = useLocalSearchParams<{
     page?: string;
@@ -1938,6 +1987,11 @@ function AccountRoute() {
       <Redirect href="/admin" />
     );
   if (screen === "admin") return <Redirect href="/" />;
+  if (app.draft.shop && ["upload", "options", "review"].includes(screen)) {
+    if (!app.shopsReady && !app.refreshError) return <AccountLoading />;
+    if (app.shopsReady && !app.shops.some((item) => item._id === app.draft.shop?._id && item.open))
+      return <UnavailableDraft />;
+  }
   switch (screen) {
     case "home":
       return <Home />;

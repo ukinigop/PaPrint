@@ -3,7 +3,7 @@ import { promisify } from "node:util";
 import jwt from "jsonwebtoken";
 import rateLimit from "express-rate-limit";
 import { z } from "zod";
-import { User, AccountSession, Device } from "./models.js";
+import { User, AccountSession, Device, Shop } from "./models.js";
 import {
   contactEmail,
   emailAddress,
@@ -160,11 +160,23 @@ export function installAccounts(app, { secret, auth, customer, checkEmailDomain,
       throw fail(400, mobileNumberMessage);
     if (!parsed.success || !Object.keys(parsed.data).length)
       throw fail(400, "Check your profile settings and try again.");
-    const updating = await User.findById(req.user.id).select("googleSubject profileCompletedAt");
+    const updating = await User.findById(req.user.id).select("googleSubject profileCompletedAt savedShops");
     if (!updating) throw fail(401, "Please sign in again.");
     const needsProfile = updating.googleSubject && !updating.profileCompletedAt;
     if (needsProfile && (!parsed.data.name || !parsed.data.phone))
       throw fail(400, "Enter your full name and mobile number to finish your profile.");
+    if (parsed.data.savedShops?.length) {
+      // A tab opened before deletion can still submit its old list of bookmarks.
+      const ids = [...new Set(parsed.data.savedShops.map((id) => id.toLowerCase()))];
+      const available = await Shop.distinct("_id", {
+        _id: { $in: ids },
+        deletedAt: null,
+        registrationStatus: "approved",
+        $or: [{ hidden: { $ne: true } }, { _id: { $in: updating.savedShops } }],
+      });
+      const allowed = new Set(available.map(String));
+      parsed.data.savedShops = ids.filter((id) => allowed.has(id));
+    }
     const user = await User.findByIdAndUpdate(
       req.user.id,
       { $set: { ...parsed.data, ...(needsProfile ? { profileCompletedAt: new Date() } : {}) } },

@@ -9,7 +9,8 @@ import request from "supertest";
 import jwt from "jsonwebtoken";
 import sharp from "sharp";
 import { createApp } from "../src/app.js";
-import { Order, Shop, User } from "../src/models.js";
+import { Order, Shop, Upload, User } from "../src/models.js";
+import { Message } from "../src/messages.js";
 import { gridFsStorage } from "../src/storage.js";
 import { finalizeDuePickups } from "../src/pickup-confirmations.js";
 
@@ -385,11 +386,11 @@ test("the assigned shop can review files before payment and verification records
   await request(app)
     .get(shopRoute(order) + pdf)
     .set(auth(owner))
-    .expect(200);
+    .expect(403);
   await request(app)
     .get(`/api/orders/${order._id}${pdf}`)
     .set(auth(legacy))
-    .expect(200);
+    .expect(403);
   await request(app)
     .get(`/api/orders/${order._id}${pdf}`)
     .set(auth(customer))
@@ -412,7 +413,7 @@ test("the assigned shop can review files before payment and verification records
   await request(app)
     .get(shopRoute(order) + pdf)
     .set(auth(owner))
-    .expect(200);
+    .expect(403);
   await request(app)
     .post(`/api/orders/${order._id}/cancel`)
     .set(auth(customer))
@@ -522,8 +523,9 @@ test("an admin can see pending and disputed references, and dismiss or confirm t
     .expect(200);
 });
 
-test("admins can see verified GCash transactions for one shop, including archived shops", async () => {
-  const otherShop = await Shop.create({ name: "Another Print Shop" });
+test("GCash history is limited to approved shops and deletion purges records and private files", async () => {
+  const otherShop = await Shop.create({ name: "Another Print Shop", open: false });
+  const draft = await Shop.create({ name: "Draft Print Shop", registrationStatus: "draft" });
   const route = "/api/admin/gcash-transactions";
   const selected = `${route}?shopId=${shop.id}`;
   await request(app).get(selected).set(auth(owner)).expect(403);
@@ -537,8 +539,47 @@ test("admins can see verified GCash transactions for one shop, including archive
   assert.deepEqual((await request(app).get(`${selected}&after=${items[0]._id}`).set(auth(admin)).expect(200)).body.items, items.slice(1));
   await request(app).get(`${route}?shopId=${otherShop.id}`).set(auth(admin)).expect(200, { items: [], next: null });
   await request(app).get(`${route}?shopId=${otherShop.id}&after=${items[0]._id}`).set(auth(admin)).expect(404);
+  await request(app).get(`${route}?shopId=${draft.id}`).set(auth(admin)).expect(404);
+
+  const storage = gridFsStorage();
+  const privatePaths = await Promise.all(["ID", "Gallery", "Old QR", "Order PDF"].map((name) =>
+    storage.put(Buffer.from(name)),
+  ));
+  const [idPath, photoPath, oldQr, pdfPath] = privatePaths;
+  await Shop.updateOne({ _id: shop.id }, {
+    ownerIdPhotos: [{ side: "front", path: idPath }],
+    photos: [{ path: photoPath }],
+  });
+  const currentQr = (await Shop.findById(shop.id).select("+gcashQr")).gcashQr.path;
+  const pdf = await Upload.create({ owner: customer.user.id, path: pdfPath });
+  await Order.updateOne({ _id: items[0]._id }, {
+    $push: { files: { upload: pdf._id } },
+    $set: { "gcashQr.path": oldQr },
+  });
+  const otherOrder = await Order.create({
+    shop: otherShop.id,
+    customer: customer.user.id,
+    requestKey: randomUUID(),
+    files: [{ upload: upload._id }],
+  });
+  const message = await Message.create({
+    shop: shop.id,
+    customer: customer.user.id,
+    sender: "customer",
+    body: "Print question",
+    requestKey: randomUUID(),
+  });
   await Shop.updateOne({ _id: shop.id }, { deletedAt: new Date() });
   const shops = (await request(app).get(`${route}/shops`).set(auth(admin)).expect(200)).body;
-  assert.ok(shops.some((row) => row._id === shop.id && row.removed));
-  assert.deepEqual((await request(app).get(selected).set(auth(admin)).expect(200)).body.items, items);
+  assert.ok(shops.some((row) => row._id === otherShop.id));
+  assert.ok(shops.every((row) => row._id !== shop.id && row._id !== draft.id));
+  await request(app).get(selected).set(auth(admin)).expect(404);
+  await request(app).delete(`/api/admin/shops/${shop.id}`).set(auth(admin)).expect(200);
+  assert.equal(await Order.countDocuments({ shop: shop.id }), 0);
+  assert.equal(await Message.findById(message.id), null);
+  assert.equal(await Upload.findById(pdf.id), null);
+  for (const path of [...privatePaths, currentQr]) await assert.rejects(storage.read(path));
+  assert.ok(await Order.findById(otherOrder.id));
+  const shared = await Upload.findById(upload._id);
+  assert.ok((await storage.read(shared.path)).length);
 });

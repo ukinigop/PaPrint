@@ -6,6 +6,8 @@
 **/.env.local
 **/.env*.local
 tmp
+output
+PaPrint-*.png
 docs/mobile-preview.png
 server/test
 mobile/test

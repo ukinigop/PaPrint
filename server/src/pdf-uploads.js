@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import express from "express";
 import mongoose from "mongoose";
 import { PDFDocument } from "pdf-lib";
+import sharp from "sharp";
 import { z } from "zod";
 import { Upload } from "./models.js";
 
@@ -10,6 +11,8 @@ const partBytes = 2 * 1024 * 1024;
 const sessionLifetimeMs = 60 * 60 * 1000;
 const fail = (status, message) => Object.assign(new Error(message), { status });
 const { Schema, model } = mongoose;
+const supportedExtension = /\.(pdf|jpe?g|png|webp)$/i;
+const supportedFiles = "Choose a PDF, JPG, PNG, or WebP file.";
 
 const PdfUploadSession = model(
   "PdfUploadSession",
@@ -33,21 +36,64 @@ const PdfUploadPart = model(
   }).index({ session: 1, index: 1 }),
 );
 
-export function uploadSummary(file) {
-  return { _id: file.id, name: file.name, pages: file.pages, size: file.size };
+export async function deletePdfUploadSessions(ids) {
+  await PdfUploadSession.deleteMany({ _id: { $in: ids } });
+  await PdfUploadPart.deleteMany({ session: { $in: ids } });
 }
 
-export async function pdfPageCount(name, bytes) {
-  if (
-    !name.toLowerCase().endsWith(".pdf") ||
-    !bytes.subarray(0, 1024).includes(Buffer.from("%PDF-"))
-  )
-    throw fail(400, "Only valid PDF files are supported.");
+export function uploadSummary(file) {
+  return { _id: file.id, name: file.name, pages: file.pages, size: file.size, digest: file.digest };
+}
+
+export async function preparePrintFile(name, bytes) {
+  const extension = supportedExtension.exec(name)?.[1].toLowerCase();
+  if (!extension) throw fail(400, supportedFiles);
+  // Compare originals, since converting the same image twice can produce different PDFs.
+  const digest = createHash("sha256").update(bytes).digest("hex");
+  const extensionStart = name.lastIndexOf(".");
+  const fileName = name.length <= 180
+    ? name
+    : name.slice(0, 179 - extension.length) + name.slice(extensionStart);
+  if (extension !== "pdf") {
+    const format = extension === "jpg" ? "jpeg" : extension;
+    try {
+      const image = sharp(bytes, { limitInputPixels: 40_000_000, failOn: "warning" });
+      const metadata = await image.metadata();
+      if (metadata.format !== format || (metadata.pages ?? 1) !== 1)
+        throw new Error("Unsupported image content");
+      const jpeg = await image.autoOrient()
+        .resize({ width: 4096, height: 4096, fit: "inside", withoutEnlargement: true })
+        .flatten({ background: "#ffffff" })
+        .jpeg({ quality: 95 })
+        .toBuffer();
+      const document = await PDFDocument.create();
+      const embedded = await document.embedJpg(jpeg);
+      const page = document.addPage(embedded.width > embedded.height ? [841.89, 595.28] : [595.28, 841.89]);
+      const { width, height } = page.getSize();
+      const fitted = embedded.scaleToFit(width - 48, height - 48);
+      page.drawImage(embedded, {
+        ...fitted,
+        x: (width - fitted.width) / 2,
+        y: (height - fitted.height) / 2,
+      });
+      return {
+        bytes: await document.save(),
+        digest,
+        name: fileName,
+        pages: 1,
+        printName: fileName.replace(supportedExtension, ".pdf"),
+      };
+    } catch {
+      throw fail(400, "One image cannot be read. Choose a valid, still JPG, PNG, or WebP image.");
+    }
+  }
+  if (!bytes.subarray(0, 1024).includes(Buffer.from("%PDF-")))
+    throw fail(400, "Choose a valid PDF file.");
   try {
     const document = await PDFDocument.load(bytes);
     const pages = document.getPageCount();
     if (!pages) throw new Error();
-    return pages;
+    return { bytes, name: fileName, pages, digest };
   } catch {
     throw fail(400, "One PDF cannot be read. Use a valid, unlocked PDF.");
   }
@@ -65,7 +111,7 @@ export function installChunkedPdfUploads(
         .trim()
         .min(5)
         .max(255)
-        .regex(/\.pdf$/i),
+        .regex(supportedExtension),
       size: z.number().int().min(1).max(maxUploadBytes),
     })
     .strict();
@@ -77,7 +123,7 @@ export function installChunkedPdfUploads(
 
   function scope(req) {
     if (!/^[a-f\d]{24}$/i.test(req.params.id))
-      throw fail(404, "PDF upload not found.");
+      throw fail(404, "File upload not found.");
     return { _id: req.params.id, owner: req.user.id };
   }
 
@@ -89,7 +135,7 @@ export function installChunkedPdfUploads(
     if (!session)
       throw fail(
         404,
-        "This PDF upload expired. Select the file and try again.",
+        "This upload expired. Select the file and try again.",
       );
     return session;
   }
@@ -99,7 +145,7 @@ export function installChunkedPdfUploads(
     if (!parsed.success)
       throw fail(
         400,
-        `Choose a valid PDF up to ${maxUploadBytes / 1024 / 1024} MB.`,
+        `${supportedFiles} Files can be up to ${maxUploadBytes / 1024 / 1024} MB.`,
       );
     const session = await PdfUploadSession.create({
       ...parsed.data,
@@ -127,7 +173,7 @@ export function installChunkedPdfUploads(
         !Buffer.isBuffer(req.body) ||
         req.body.length !== expected
       )
-        throw fail(400, "The PDF part has the wrong size or position.");
+        throw fail(400, "The file part has the wrong size or position.");
       if (await Upload.exists(filter)) return res.json({ ok: true });
       const _id = `${session.id}:${index}`;
       const digest = createHash("sha256").update(req.body).digest("hex");
@@ -153,7 +199,7 @@ export function installChunkedPdfUploads(
       if (previous?.digest !== digest && !(await Upload.exists(filter)))
         throw fail(
           409,
-          "This PDF part was already received with different data.",
+          "This file part was already received with different data.",
         );
       res.json({ ok: true });
     },
@@ -172,19 +218,21 @@ export function installChunkedPdfUploads(
       if (completed) return res.json(uploadSummary(completed));
       throw fail(
         409,
-        "The PDF upload is incomplete. Retry the remaining parts.",
+        "The upload is incomplete. Retry the remaining parts.",
       );
     }
     const original = Buffer.concat(parts.map(({ data }) => data));
     if (original.length !== session.size)
-      throw fail(400, "The PDF upload has the wrong size.");
-    const pages = await pdfPageCount(session.name, original);
-    const location = await fileStorage.put(original);
+      throw fail(400, "The upload has the wrong size.");
+    const { bytes, name, pages, printName, digest } = await preparePrintFile(session.name, original);
+    const location = await fileStorage.put(bytes);
     let uploaded;
     try {
       uploaded = await Upload.create({
         ...filter,
-        name: session.name.slice(0, 180),
+        name,
+        printName,
+        digest,
         size: session.size,
         path: location,
         pages,

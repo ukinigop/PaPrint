@@ -21,7 +21,7 @@ messageSchema.index(
   { shop: 1, customer: 1, sender: 1, requestKey: 1 },
   { unique: true },
 );
-const Message = model("Message", messageSchema);
+export const Message = model("Message", messageSchema);
 const latest = { createdAt: -1, _id: -1 };
 const throughMessage = (message) => ({
   $or: [
@@ -54,6 +54,7 @@ async function membership(req, side) {
     (await Shop.findOne({
       owner: account._id,
       registrationStatus: "approved",
+      deletedAt: null,
     })
       .select("_id")
       .lean());
@@ -84,7 +85,7 @@ export function installMessages(app, auth) {
         [peerKey]: new Types.ObjectId(req.params.peer),
       };
       const peer = await Peer.findById(pair[peerKey])
-        .select("name registrationStatus deletedAt owner")
+        .select("name registrationStatus deletedAt hidden owner")
         .lean();
       if (!peer) throw fail(404, "Conversation not found.");
       if (side === "customer") {
@@ -93,9 +94,8 @@ export function installMessages(app, auth) {
         if (
           !peer.owner ||
           peer.registrationStatus !== "approved" ||
-          (peer.deletedAt &&
-            !(await Message.exists(pair)) &&
-            !(await Order.exists(pair)))
+          peer.deletedAt ||
+          (peer.hidden && !(await Message.exists(pair)) && !(await Order.exists(pair)))
         )
           throw fail(404, "This shop is unavailable for messaging.");
       } else if (!(await Message.exists(pair)) && !(await Order.exists(pair))) {
@@ -106,7 +106,13 @@ export function installMessages(app, auth) {
 
     app.get(`${root}/unread`, auth, async (req, res) => {
       const member = await membership(req, side);
-      const unread = Boolean(await Message.exists({ ...member, ...incoming }));
+      const unread = side === "shop"
+        ? Boolean(await Message.exists({ ...member, ...incoming }))
+        : Boolean(await Shop.exists({
+          _id: { $in: await Message.distinct("shop", { ...member, ...incoming }) },
+          registrationStatus: "approved",
+          deletedAt: null,
+        }));
       res.set("Cache-Control", "private, no-store").json({ unread });
     });
 
@@ -120,12 +126,13 @@ export function installMessages(app, auth) {
       ]);
       const peers = await Peer.find({
         _id: { $in: rows.map((row) => row._id) },
+        ...(side === "customer" ? { registrationStatus: "approved", deletedAt: null } : {}),
       })
         .select("name")
         .lean();
       const names = new Map(peers.map((peer) => [String(peer._id), peer.name]));
       res.set("Cache-Control", "private, no-store").json(
-        rows.map(({ _id, message }) => ({
+        rows.filter(({ _id }) => side === "shop" || names.has(String(_id))).map(({ _id, message }) => ({
           peerId: _id,
           name:
             names.get(String(_id)) || (side === "shop" ? "Customer" : "Shop"),
@@ -215,7 +222,11 @@ export function installMessages(app, auth) {
         if (error.code !== 11000) throw error;
         message = await Message.findOne(key);
       }
-      if (message.body !== body)
+      if (!(await Shop.exists({ _id: pair.shop, deletedAt: null }))) {
+        if (message) await Message.deleteOne({ _id: message._id });
+        throw fail(404, "This shop is unavailable for messaging.");
+      }
+      if (!message || message.body !== body)
         throw fail(409, "This message was already sent with different text.");
       res.status(201).json(publicMessage(message));
     });

@@ -165,6 +165,41 @@ test("uploaded PDF previews are private and available before booking", async () 
   assert.deepEqual(response.body, pdf);
   assert.equal(await Order.countDocuments(), 0);
 });
+test("JPG, PNG, and WebP uploads produce one printable page and keep their display names", async () => {
+  const uploadApp = createApp({
+    secret: "test-secret-with-at-least-32-characters",
+    uploadDir: folder,
+  });
+  const png = await photoFixture("#31538d");
+  const jpg = await sharp(png).jpeg().toBuffer();
+  const webp = await sharp(png).webp().toBuffer();
+  await request(uploadApp).post("/api/uploads").set(auth(customer))
+    .attach("files", png, "mislabeled.jpg").expect(400);
+  const uploaded = (await request(uploadApp).post("/api/uploads").set(auth(customer))
+    .attach("files", jpg, "photo.jpg")
+    .attach("files", png, "drawing.png").expect(201)).body;
+  const session = (await request(uploadApp).post("/api/uploads/chunked").set(auth(customer))
+    .send({ name: "flyer.webp", size: webp.length }).expect(201)).body;
+  const root = `/api/uploads/chunked/${session.id}`;
+  await request(uploadApp).put(`${root}/parts/0`).set(auth(customer))
+    .set("Content-Type", "application/octet-stream").send(webp).expect(200);
+  const converted = (await request(uploadApp).post(`${root}/complete`).set(auth(customer)).expect(201)).body;
+  const [renamed] = (await request(uploadApp).post("/api/uploads").set(auth(customer))
+    .attach("files", webp, "another.webp").expect(201)).body;
+  assert.equal(converted.digest, createHash("sha256").update(webp).digest("hex"));
+  assert.equal(renamed.digest, converted.digest);
+  assert.deepEqual([...uploaded, converted].map(({ name, pages }) => [name, pages]), [
+    ["photo.jpg", 1], ["drawing.png", 1], ["flyer.webp", 1],
+  ]);
+  for (const file of [...uploaded, converted]) {
+    const route = `/api/uploads/${file._id}/preview`;
+    await request(uploadApp).get(route).set(auth(other)).expect(404);
+    const preview = await request(uploadApp).get(route).set(auth(customer))
+      .expect(200).expect("Content-Type", /application\/pdf/);
+    assert.ok(preview.headers["content-disposition"].endsWith(file.name.replace(/\.[^.]+$/, ".pdf")));
+    assert.equal((await PDFDocument.load(preview.body)).getPageCount(), 1);
+  }
+});
 test("PDF preview renderer serves local assets with no document credentials and keeps framing restricted", async () => {
   const renderer = createApp({
     secret: "test-secret-with-at-least-32-characters",
@@ -463,7 +498,7 @@ test("Vercel entry point connects to MongoDB and serves API routes", async () =>
     await request(entry)
       .get(`/api/orders/${booked.body._id}/files/${uploaded.body[0]._id}`)
       .set(auth(shopToken))
-      .expect(200);
+      .expect(403);
   } finally {
     await Shop.updateOne({ _id: shop._id }, { $set: { hours: shop.hours }, $unset: { colorRateMax: 1, acceptsGcash: 1, gcashRecipient: 1, gcashQr: 1 } });
     for (const [name, value] of Object.entries(original)) {
@@ -1106,6 +1141,10 @@ test("admin promotion is explicit, revokes sessions and cannot elevate owners or
 });
 
 test("partner rejection, private owner ID photo replacement, resubmission and approval form a complete flow", async () => {
+  const galleryApp = createApp({
+    secret: "test-secret-with-at-least-32-characters",
+    uploadDir: folder,
+  });
   const admin = (
     await request(app)
       .post("/api/auth/login")
@@ -1143,6 +1182,14 @@ test("partner rejection, private owner ID photo replacement, resubmission and ap
   ).body;
   const uploaded = await uploadOwnerId(app, owner);
   const url = `/api/admin/shops/${draft._id}`;
+  const gallery = await request(galleryApp).post("/api/workspace/photos").set(auth(owner))
+    .attach("files", await photoFixture("#325144"), "draft.png").expect(201);
+  const photoId = gallery.body.photos[0]._id;
+  const publicPhoto = `/api/shops/${draft._id}/photos/${photoId}`;
+  await request(galleryApp).get(publicPhoto).expect(404);
+  await request(galleryApp).get(`/api/workspace/photos/${photoId}`).set(auth(owner))
+    .expect(200).expect("Cache-Control", "private, no-store");
+  await request(galleryApp).get(`/api/workspace/photos/${photoId}`).set(auth(customer)).expect(403);
   const docUrl = `${url}/owner-id/front/${uploaded.ownerIdPhotos.find((photo) => photo.side === "front")._id}`;
   await request(app).get(url).expect(401);
   await request(app).get(docUrl).set(auth(owner)).expect(403);
@@ -1169,6 +1216,8 @@ test("partner rejection, private owner ID photo replacement, resubmission and ap
       .expect(200)
   ).body;
   assert.equal(submitted.submissionVersion, 1);
+  await request(galleryApp).post("/api/workspace/photos").set(auth(owner))
+    .attach("files", await photoFixture("#325144"), "review.png").expect(409);
   const listed = (
     await request(app).get("/api/admin/shops").set(auth(admin)).expect(200)
   ).body;
@@ -1264,6 +1313,8 @@ test("partner rejection, private owner ID photo replacement, resubmission and ap
   }
   const approved = (await request(app).get(url).set(auth(admin))).body;
   assert.equal(approved.open, false);
+  await request(galleryApp).get(publicPhoto).expect(200);
+  await request(galleryApp).delete(`/api/workspace/photos/${photoId}`).set(auth(owner)).expect(200);
   await request(app)
     .put("/api/workspace")
     .set(auth(owner))
@@ -1915,8 +1966,8 @@ test("commission statements reconcile booked rates, pickup payments and audited 
     .delete(`/api/admin/shops/${partner.id}`)
     .set(auth(admin.token))
     .expect(200);
-  assert.equal((await statement()).summary.balance, current.summary.balance);
-  assert.equal((await statement()).summary.removed, true);
+  await request(app).get(finance).set(auth(admin.token)).expect(404);
+  await request(app).get("/api/workspace/commissions").set(auth(owner.token)).expect(404);
 });
 
 test("shop gallery uses approved public JPEGs and keeps owner IDs private", async () => {
@@ -1992,6 +2043,20 @@ test("shop gallery uses approved public JPEGs and keeps owner IDs private", asyn
   const deleted = (await request(media).delete(`${editor}/${second._id}`).set(auth(admin)).expect(200)).body;
   assert.deepEqual(deleted.photos, [adminPhoto]);
   await request(media).get(`${path}/${second._id}`).expect(404);
+  const visibility = `/api/admin/shops/${added._id}/visibility`;
+  await request(media).patch(visibility).set(auth(owner)).send({ hidden: true }).expect(403);
+  await request(media).patch(visibility).set(auth(admin)).send({ hidden: true }).expect(200);
+  const hiddenList = await request(media).get("/api/shops").set(auth(customer)).expect(200);
+  assert.ok(hiddenList.body.every((row) => row._id !== added._id));
+  await request(media).post("/api/orders").set(auth(customer))
+    .send({ ...payload(), shopId: added._id, requestKey: randomUUID() }).expect(404);
+  await request(media).get(`${path}/${adminPhoto._id}`).expect(404);
+  await request(media).get(`/api/workspace/photos/${adminPhoto._id}`).set(auth(owner)).expect(200);
+  const workspace = (await request(media).get("/api/workspace").set(auth(owner)).expect(200)).body;
+  assert.equal(workspace.hidden, true);
+  assert.equal(workspace.open, added.open);
+  await request(media).patch(visibility).set(auth(admin)).send({ hidden: false }).expect(200);
+  await request(media).get(`${path}/${adminPhoto._id}`).expect(200);
 });
 
 test("a nearly 25 MB PDF can resume across API instances and streams unchanged to its print shop", async () => {
@@ -2067,6 +2132,7 @@ test("a nearly 25 MB PDF can resume across API instances and streams unchanged t
     _id: session.id,
     name: "large-print.pdf",
     pages: 1,
+    digest: hash(original),
     size: original.length,
   });
   assert.deepEqual(finishes[1].body, uploaded);

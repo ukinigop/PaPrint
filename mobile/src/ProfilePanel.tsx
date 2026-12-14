@@ -162,7 +162,7 @@ export function ProfilePanel({
               shop.
             </Text>
             <Text style={s.body}>
-              Your PDFs are private: only your account and the assigned print
+              Your print files are private: only your account and the assigned print
               shop can download them.
             </Text>
             <Text style={s.body}>

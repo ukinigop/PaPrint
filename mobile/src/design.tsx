@@ -142,7 +142,7 @@ export function Pill({
   tone = "primary",
 }: {
   children: React.ReactNode;
-  tone?: "primary" | "positive" | "neutral" | "negative";
+  tone?: "primary" | "positive" | "neutral" | "negative" | "solid";
 }) {
   const { colors } = useAppearance();
   const palette = {
@@ -150,6 +150,7 @@ export function Pill({
     positive: { background: colors.successSurface, text: colors.success },
     neutral: { background: colors.line, text: colors.ink },
     negative: { background: colors.errorSurface, text: colors.error },
+    solid: { background: colors.primary, text: colors.highlight },
   }[tone];
   return (
     <View

@@ -30,6 +30,7 @@ function useAppState() {
   const [refreshError, setRefreshError] = useState("");
   const [loading, setLoading] = useState(false);
   const [shops, setShops] = useState<Shop[]>([]);
+  const [shopsReady, setShopsReady] = useState(false);
   const [orders, setOrders] = useState<Order[]>([]);
   const [workspace, storeWorkspace] = useState<Shop | null>(null);
   const [workspaceReady, setWorkspaceReady] = useState(false);
@@ -72,6 +73,7 @@ function useAppState() {
         polling.current = false;
         setLoading(false);
         setShops([]);
+        setShopsReady(false);
         setOrders([]);
         setOwnerOrders([]);
         setNewOrderIds(new Set());
@@ -191,6 +193,7 @@ function useAppState() {
       ]);
       if (!current()) return;
       setShops(list);
+      setShopsReady(true);
       setOrders(history);
       setMaxUploadBytes(config.maxUploadBytes);
       setMaxDirectUploadBytes(config.maxDirectUploadBytes ?? config.maxUploadBytes);
@@ -416,6 +419,7 @@ function useAppState() {
     refreshError,
     loading,
     shops,
+    shopsReady,
     orders,
     setOrders: scopedSetter(setOrders),
     workspace,

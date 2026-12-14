@@ -1,4 +1,8 @@
-# Selected PDF previews
+# Print file previews
+
+PaPrint converts each still JPG, PNG or WebP image into a single PDF page for preview and printing. Duplicate detection uses the uploaded contents before conversion.
+
+For a GCash quote, the assigned shop can review individual JPEG page previews using the authenticated workspace file route with `?previewPage=1` and subsequent page numbers. Until verification, requests for the printable PDF return HTTP 403. Visible previews can still be captured in screenshots.
 
 Customers can tap each successfully uploaded PDF on the upload and print-options screens to review that specific document. Web and native builds use an embedded reader with previous/next page and zoom controls. Closing it preserves the draft, file order, and print settings. It shows the original PDF; print options are applied separately at checkout. Native builds still require physical Android/iOS verification.
 

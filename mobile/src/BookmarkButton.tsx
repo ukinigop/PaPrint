@@ -5,14 +5,17 @@ import { useApp } from "./state";
 import * as api from "./api";
 import { StaleSessionError } from "./customerFlow";
 import { useAppearance } from "./Appearance";
+import { Text } from "./ui";
 export function BookmarkButton({
   shopId,
   name,
   preview = false,
+  labeled = false,
 }: {
   shopId: string;
   name: string;
   preview?: boolean;
+  labeled?: boolean;
 }) {
   const { colors, scheme } = useAppearance();
   const app = useApp();
@@ -50,10 +53,14 @@ export function BookmarkButton({
       disabled={preview || busy}
       onPress={() => void toggle()}
       style={({ pressed }) => ({
-        width: 44,
+        width: labeled ? "100%" : 44,
         height: 44,
-        borderRadius: 22,
+        borderRadius: labeled ? 12 : 22,
+        borderWidth: labeled ? 1 : 0,
+        borderColor: colors.line,
         backgroundColor: colors.surface,
+        flexDirection: "row",
+        gap: 8,
         alignItems: "center",
         justifyContent: "center",
         opacity: pressed ? 0.7 : 1,
@@ -73,6 +80,11 @@ export function BookmarkButton({
           contentFit="contain"
           tintColor={scheme === "dark" ? colors.primary : undefined}
         />
+      )}
+      {labeled && (
+        <Text style={{ color: colors.primary, fontWeight: "700" }}>
+          {bookmarked ? "Remove bookmark" : "Bookmark this shop"}
+        </Text>
       )}
     </Pressable>
   );

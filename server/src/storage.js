@@ -68,7 +68,7 @@ export async function sendPrivatePdf(
     .set("Cache-Control", "private, no-store")
     .set(
       "Content-Disposition",
-      `${disposition}; filename*=UTF-8''${encodeURIComponent(file.name)}`,
+      `${disposition}; filename*=UTF-8''${encodeURIComponent(file.printName || file.name)}`,
     );
   await pipeline(storage.openReadStream(file.path), res);
 }

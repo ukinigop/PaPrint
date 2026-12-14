@@ -17,6 +17,11 @@ export const canEndOrder = (
   order.gcashPayment?.state !== "pending" && order.gcashPayment?.state !== "disputed";
 export const needsGcashVerification = (order: Pick<Order, "paymentMethod" | "paymentStatus">) =>
   order.paymentMethod === "gcash" && order.paymentStatus !== "paid";
+export const requiresPreviewOnly = (order: Order) =>
+  order.status === "Awaiting quote" || order.status === "Awaiting payment" || needsGcashVerification(order);
+export const paymentGroup = (order: Pick<Order, "status" | "paymentStatus">) =>
+  order.paymentStatus === "paid" ? "Paid" :
+    order.status === "Awaiting payment" ? "Awaiting payment" : null;
 export const paymentLabel = (
   order: Pick<Order, "status" | "paymentStatus" | "cashConfirmation" | "paymentMethod" | "gcashPayment">,
 ) =>

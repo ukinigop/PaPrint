@@ -8,6 +8,45 @@ const mobileRequire = createRequire(
   new URL("../../mobile/package.json", import.meta.url),
 );
 const pdfRoot = path.dirname(require.resolve("pdfjs-dist/package.json"));
+
+export function requiresPreviewOnly(order) {
+  return order.status === "Awaiting quote" || order.status === "Awaiting payment" ||
+    (order.paymentMethod === "gcash" && order.paymentStatus !== "paid");
+}
+
+// Render only the requested page. Never send PDF bytes to an unpaid shop.
+export async function renderQuotePage(bytes, number) {
+  const { getDocument } = await import("pdfjs-dist/legacy/build/pdf.mjs");
+  const task = getDocument({
+    data: new Uint8Array(bytes),
+    isEvalSupported: false,
+    useWasm: false,
+    maxImageSize: 40_000_000,
+    standardFontDataUrl: path.join(pdfRoot, "standard_fonts") + "/",
+    cMapUrl: path.join(pdfRoot, "cmaps") + "/",
+    cMapPacked: true,
+  });
+  try {
+    const document = await task.promise;
+    const page = await document.getPage(number);
+    const natural = page.getViewport({ scale: 1 });
+    const viewport = page.getViewport({
+      scale: 1440 / Math.max(natural.width, natural.height),
+    });
+    const width = Math.ceil(viewport.width), height = Math.ceil(viewport.height);
+    const target = document.canvasFactory.create(width, height);
+    try {
+      await page.render({ canvasContext: target.context, viewport }).promise;
+      const jpeg = target.canvas.toBuffer("image/jpeg", 82);
+      return { width, height, uri: "data:image/jpeg;base64," + jpeg.toString("base64") };
+    } finally {
+      document.canvasFactory.destroy(target);
+    }
+  } finally {
+    await task.destroy();
+  }
+}
+
 export function installPdfPreview(app) {
   app.get("/api/pdf-preview/assets/:name", async (req, res) => {
     const files = {

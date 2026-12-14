@@ -87,7 +87,7 @@ Scan the terminal QR code with your phone. Allow Node.js on your private network
 
 ## Current limits
 
-- Valid unlocked PDFs only, up to five per order and 25 MB per PDF in both the standalone demo and hosted app.
+- Upload up to five unlocked PDFs or still JPG, PNG or WebP images per order, up to 25 MB each in both the standalone demo and hosted app.
 - Checkout supports cash payment on pickup only. The owner confirms payment before collection.
 - Shop approval is manual; the demo owner is already linked to a sample shop.
 - Background push needs Expo project credentials. Order updates work in the app without them.

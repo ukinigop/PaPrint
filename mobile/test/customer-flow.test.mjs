@@ -1,7 +1,9 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { paymentGroup, requiresPreviewOnly } from "../src/orderStatus.ts";
 import {
   emptyDraft,
+  duplicateFileIds,
   draftForShop,
   completeDraft,
   createSessionScope,
@@ -19,6 +21,25 @@ function deferred() {
   return { promise, resolve, reject };
 }
 const file = (id) => ({ _id: id, name: id + ".pdf", pages: 1, size: 10 });
+test("quotes stay outside payment filters and pending verification stays preview-only", () => {
+  const quote = { paymentMethod: "gcash", paymentStatus: "unpaid", status: "Awaiting quote" };
+  const pending = { ...quote, status: "Awaiting payment", gcashPayment: { state: "pending" } };
+  const paid = { ...quote, paymentStatus: "paid", status: "Collected" };
+  assert.equal(paymentGroup(quote), null);
+  assert.equal(paymentGroup(pending), "Awaiting payment");
+  assert.equal(paymentGroup(paid), "Paid");
+  assert.equal(requiresPreviewOnly(quote), true);
+  assert.equal(requiresPreviewOnly(pending), true);
+  assert.equal(requiresPreviewOnly(paid), false);
+});
+test("duplicates follow file contents and disappear when either copy is removed", () => {
+  const first = { ...file("1"), digest: "a" };
+  const renamed = { ...file("2"), digest: "a" };
+  const revised = { ...file("3"), name: first.name, digest: "b" };
+  assert.deepEqual([...duplicateFileIds([first, renamed, revised])], ["2"]);
+  assert.equal(duplicateFileIds([renamed, revised]).size, 0);
+  assert.equal(duplicateFileIds([first, revised]).size, 0);
+});
 const draft = () => ({
   ...emptyDraft(),
   shop: { _id: "shop-one" },
@@ -27,14 +48,14 @@ const draft = () => ({
 });
 
 test("resuming or moving a print draft keeps the ordered uploads and quotes under the correct booking key", () => {
-  const current = { ...draft(), notes: "Keep in order" };
+  const current = { ...draft(), notes: "Keep in order", pickupTime: "2026-12-15T15:25" };
   assert.deepEqual(
     draftForShop(current, current.shop, "A4", "unused", false),
     current,
   );
   const next = { _id: "other" };
   const moved = draftForShop(current, next, "Legal", "new-key", true);
-  assert.deepEqual(moved, { ...current, shop: next, requestKey: "new-key" });
+  assert.deepEqual(moved, { ...current, shop: next, requestKey: "new-key", pickupTime: "" });
   assert.equal(completeDraft(moved, current.requestKey), moved);
   const fresh = draftForShop(current, next, "Legal", "fresh-key", false);
   assert.deepEqual(fresh.files, []);
@@ -221,12 +242,12 @@ test("a late booking result does not clear a newer draft; terminal retry stays t
 });
 
 test("print requests submit the preferred pickup time and require review when the estimate range changes", async () => {
-  const current = { ...draft(), pickupTime: "2026-12-15T16:30" };
+  const current = { ...draft(), pickupTime: "2026-12-15T15:25" };
   const changed = await placeBooking(current, 4, async (body) => {
     const request = JSON.parse(body);
     assert.equal(request.expectedAmount, 4);
     assert.equal(request.expectedAmountMax, 12);
-    assert.equal(request.requestedPickupAt, "2026-12-15T08:30:00.000Z");
+    assert.equal(request.requestedPickupAt, "2026-12-15T07:25:00.000Z");
     assert.equal(request.paymentMethod, "gcash");
     throw Object.assign(new Error("Price changed"), { code: "PRICE_CHANGED", amount: 4, amountMax: 14 });
   }, "gcash", 12);

@@ -41,6 +41,7 @@ export type Shop = {
   estimate: string;
   rating: number;
   open: boolean;
+  hidden?: boolean;
   deletedAt?: string;
   accent: string;
   monoRate: number;
@@ -69,6 +70,7 @@ export type Shop = {
 };
 export type PrintFile = {
   _id: string;
+  digest?: string;
   name: string;
   pages: number;
   size: number;

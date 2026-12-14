@@ -32,7 +32,7 @@ import { ShopDetailsEditor, ShopDetailsReviews } from "./ShopDetailsEditor";
 import { pickPhoto } from "./pickPhoto";
 import { hasColorRange, moneyRange } from "./PrintQuote";
 
-const filters = ["submitted", "approved", "rejected", "draft"] as const;
+const filters = ["submitted", "approved", "rejected", "draft", "removed"] as const;
 type RegistrationFilter = (typeof filters)[number];
 
 function RegistrationDocument({
@@ -228,6 +228,30 @@ function Registrations({
     }
   }
 
+  async function changeVisibility() {
+    if (lock.current || !selected) return;
+    lock.current = true;
+    setAction("visibility");
+    setError("");
+    setNotice("");
+    const current = api.captureSession();
+    try {
+      const updated = await api.request<Shop>(`/admin/shops/${selected._id}/visibility`, {
+        method: "PATCH",
+        body: JSON.stringify({ hidden: !selected.hidden }),
+      });
+      if (!current()) return;
+      setSelected((previous) => previous?._id === updated._id ? updated : previous);
+      setShops((previous) => previous.map((shop) => shop._id === updated._id ? updated : shop));
+      setNotice(updated.hidden ? "Shop hidden from customers." : "Shop visible to customers.");
+    } catch (error) {
+      if (current()) setError(error instanceof Error ? error.message : "Couldn’t change shop visibility.");
+    } finally {
+      lock.current = false;
+      setAction("");
+    }
+  }
+
   return (
     <View style={{ gap: 14 }}>
       {!!id && !wide && (
@@ -275,6 +299,11 @@ function Registrations({
           }}
         />
       )}
+      {showList && filter === "removed" && (
+        <Text style={s.small}>
+          Shops removed earlier whose records still need to be deleted.
+        </Text>
+      )}
       <View
         style={{
           flexDirection: wide && id ? "row" : "column",
@@ -314,7 +343,7 @@ function Registrations({
                   <Pressable
                     key={shop._id}
                     accessibilityRole="button"
-                    accessibilityLabel={`Review registration for ${shop.name}`}
+                    accessibilityLabel={filter === "removed" ? `Review deletion for ${shop.name}` : `Review registration for ${shop.name}`}
                     accessibilityState={{
                       selected: shop._id === id,
                       disabled: !!action,
@@ -347,6 +376,7 @@ function Registrations({
                     <View style={{ flex: 1, gap: 3 }}>
                       <Text style={s.fieldLabel}>{shop.name}</Text>
                       <Text style={s.small}>{shop.address}</Text>
+                      {shop.hidden && <Text style={s.small}>Hidden from customers</Text>}
                     </View>
                     <Feather
                       name="chevron-right"
@@ -380,13 +410,27 @@ function Registrations({
                           : "primary"
                     }
                   >
-                    {selected.registrationStatus || "approved"}
+                    {selected.deletedAt ? "Removed" : selected.registrationStatus || "approved"}
                   </Pill>
                   <Text accessibilityRole="header" style={s.sectionTitle}>
                     {selected.name}
                   </Text>
                   <Text style={s.body}>{selected.address}</Text>
                 </View>
+                {!selected.deletedAt && <>
+                {selected.registrationStatus === "approved" && (
+                  <View style={{ gap: 8 }}>
+                    <Text style={s.fieldLabel}>{selected.hidden ? "Hidden from customers" : "Visible to customers"}</Text>
+                    <Text style={s.small}>Hiding a shop removes it from the directory and pauses new bookings. Existing orders stay available.</Text>
+                    <Button
+                      title={selected.hidden ? "Show shop to customers" : "Hide shop from customers"}
+                      secondary
+                      loading={action === "visibility"}
+                      disabled={!!action || loading}
+                      onPress={() => void changeVisibility()}
+                    />
+                  </View>
+                )}
                 <Button
                   title="View registration map pin"
                   secondary
@@ -511,6 +555,7 @@ function Registrations({
                       ))}
                   </>
                 )}
+                </>}
                 <View style={s.rule} />
                 {confirmDelete ? (
                   <>
@@ -521,8 +566,8 @@ function Registrations({
                       Delete {selected.name}?
                     </Text>
                     <Text style={s.body}>
-                      Customers will no longer see this shop or book new orders.
-                      The owner can still fulfill existing orders.
+                      This permanently deletes the shop, including its orders, GCash payments,
+                      messages, and photos. The owner can register a new shop with the same account.
                     </Text>
                     <Button
                       title="Confirm deletion"
@@ -531,7 +576,7 @@ function Registrations({
                       onPress={() => void deleteShop()}
                     />
                     <Button
-                      title="Keep shop"
+                      title="Cancel"
                       secondary
                       disabled={!!action}
                       onPress={() => setConfirmDelete(false)}

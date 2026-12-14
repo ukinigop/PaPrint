@@ -1,20 +1,20 @@
 # PaPrint
 
-For hosted deployment, follow [the Vercel setup guide](docs/VERCEL_DEPLOYMENT.md). The repository root is configured to deploy the web app and API together, using MongoDB Atlas/GridFS for private PDF storage. The app supports print PDFs up to 25 MB on both Vercel and the local demo.
+For hosted deployment, follow [the Vercel setup guide](docs/VERCEL_DEPLOYMENT.md). The web app and API deploy together and use MongoDB Atlas/GridFS for private document storage.
 
 A mobile printing-booking app built with React Native + Expo Router, Express, Node.js, and MongoDB. The UI follows the PaPrint Figma wireframes: muted teal, soft gray neumorphic surfaces, Manrope typography, Home / Shops / Orders / Profile, and a responsive shop-owner workspace.
 
-## Implemented MVP
+## Ordering a print
 
-1. **Choose a shop:** search sample Naga shops, filter open shops, and view per-page prices. Closed shops cannot receive bookings.
-2. **Upload files:** select up to five PDFs, 25 MB each. The API validates the PDF and extracts its real page count. Uploads are private and accessible through an authorized order only.
-3. **Print options:** A4 / Letter / Legal, black & white / color, single / double-sided, 1–100 copies, and optional instructions.
-4. **Finalize the order:** review a server-calculated price, confirm the booking, retain the order in MongoDB, and track its status and pickup code. Retrying the same confirmation cannot create duplicate orders.
-5. **Pickup notification:** staff mark an order ready; a durable notification appears in the customer's inbox. Device notifications and Expo push registration are implemented, with setup requirements below.
+1. **Choose a shop.** Find an open shop, check prices and bookmark favorites. A hidden shop can still fulfill existing orders.
+2. **Upload files.** Select up to five PDF, JPG, PNG or WebP files of up to 25 MB each. Each still image becomes a single PDF page. PaPrint flags identical files within the draft, even if the names differ.
+3. **Set print options.** Choose paper size, color, sides, copies and optional instructions.
+4. **Request a quote.** Review the estimate and enter any future pickup minute during shop hours in Philippine time. The shop can preview each page while preparing the quote.
+5. **Pay and collect.** Pay the final quote through GCash and submit the transaction reference. The shop can download and print after verification. Check Orders for pickup status.
 
 Customers send a print request with their files, print settings, and preferred pickup date and time. PaPrint shows an estimate using the shop’s listed rates. The assigned shop reviews the files and sets the final quote for each order. After receiving the quote, the customer pays the shop directly in GCash and enters the transaction reference in PaPrint. The shop verifies the reference in its GCash history before starting printing in PaPrint. Customers can message the shop before or after submitting a request. Existing cash orders are still payable at pickup.
 
-Pricing is per printed page, with a 25% multiplier for Legal paper. Double-sided printing uses the same per-page rate. Page ranges such as 1-3, 5 are supported across files in upload order. DOCX and image uploads and binding services are not supported yet.
+Pricing is per printed page, with a 25% multiplier for Legal paper. Double-sided printing uses the same per-page rate. Page ranges such as 1-3, 5 are supported across files in upload order. DOCX uploads and binding services are not supported yet.
 
 Customers can cancel unpaid Preparing orders; approved shop owners can reject them with a reason. Both outcomes appear in order history with no payment due. Once printing starts, neither action is available. See [cancellation and rejection](docs/ORDER_OUTCOMES.md) for behavior, API routes and verification.
 

@@ -10,7 +10,7 @@ import { pickupTimeLabel } from "./pickupEstimate";
 import { useStyles } from "./styles";
 import { Text } from "./ui";
 
-type Shop = { _id: string; name: string; address?: string; removed: boolean };
+type Shop = { _id: string; name: string; address?: string };
 type Transaction = {
   _id: string;
   amount: number;
@@ -117,7 +117,7 @@ function VerifiedPayments({
                   key={row._id}
                   accessibilityRole="button"
                   accessibilityState={{ selected: shopId === row._id }}
-                  accessibilityLabel={`Select ${row.name}${row.address ? `, ${row.address}` : ""}${row.removed ? ", removed shop" : ""}`}
+                  accessibilityLabel={`Select ${row.name}${row.address ? `, ${row.address}` : ""}`}
                   onPress={() => {
                     setShopId(row._id);
                     setSelecting(false);
@@ -135,7 +135,6 @@ function VerifiedPayments({
                 >
                   <Text style={s.fieldLabel}>
                     {row.name}
-                    {row.removed ? " · Removed" : ""}
                   </Text>
                   {!!row.address && <Text style={s.small}>{row.address}</Text>}
                 </Pressable>

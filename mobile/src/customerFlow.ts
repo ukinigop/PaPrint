@@ -1,6 +1,17 @@
 import { fromManilaInput } from "./pickupEstimate";
 import type { Order, PrintFile, Settings, Shop } from "./types";
 
+export function duplicateFileIds(files: PrintFile[]) {
+  const seen = new Set<string>();
+  const duplicates = new Set<string>();
+  for (const file of files) {
+    if (!file.digest) continue;
+    if (seen.has(file.digest)) duplicates.add(file._id);
+    seen.add(file.digest);
+  }
+  return duplicates;
+}
+
 export const defaults: Settings = {
   paper: "A4",
   color: "Black & white",
@@ -39,7 +50,7 @@ export function draftForShop(
   if (current.shop?._id === shop._id && current.requestKey)
     return { ...current, shop };
   if (keepFiles && current.files.length)
-    return { ...current, shop, requestKey };
+    return { ...current, shop, requestKey, pickupTime: "" };
   return {
     ...emptyDraft(),
     shop,

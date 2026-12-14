@@ -216,7 +216,7 @@ test("public queue totals include production only, separately count ready orders
   assert.equal((await publicShop()).queue.ongoing, 2);
 });
 
-test("admins can delete an open shop without disrupting orders already placed", async () => {
+test("admins can permanently delete an open shop, its orders, and its bookmarks", async () => {
   const route = `/api/admin/shops/${shop.id}`;
   await request(app).delete(route).expect(401);
   for (const account of [customer, owner, admin])
@@ -256,11 +256,15 @@ test("admins can delete an open shop without disrupting orders already placed", 
       .expect(201)
   ).body;
 
+  await User.updateOne({ _id: customer.user.id }, { savedShops: [shop.id] });
   await request(app).delete(route).set(auth(admin)).expect(200, { ok: true });
-  const stored = await Shop.findById(shop.id).select("+deletedBy");
-  assert.equal(stored.open, false);
-  assert.equal(stored.deletedBy.toString(), admin.user.id);
-  assert.ok(stored.deletedAt);
+  assert.equal(await Shop.findById(shop.id), null);
+  assert.equal(await Order.countDocuments({ shop: shop.id }), 0);
+  assert.equal(await Upload.findById(file.id), null);
+  assert.deepEqual((await User.findById(customer.user.id)).savedShops, []);
+  const stale = await request(app).patch("/api/auth/me").set(auth(customer))
+    .send({ savedShops: [shop.id] }).expect(200);
+  assert.deepEqual(stale.body.savedShops, []);
   assert.equal(await publicShop(), undefined);
   await request(app).get(route).set(auth(admin)).expect(404);
   for (const list of [
@@ -280,14 +284,11 @@ test("admins can delete an open shop without disrupting orders already placed", 
     .set(auth(customer))
     .send({ ...booking, requestKey: crypto.randomUUID() })
     .expect(404);
-  const retry = await request(app)
+  await request(app)
     .post("/api/orders")
     .set(auth(customer))
     .send(booking)
-    .expect(200);
-  assert.equal(retry.body._id, booked._id);
-  assert.equal(retry.body.shop.name, shop.name);
-  assert.equal(retry.body.shop.deletedBy, undefined);
+    .expect(404);
   await request(app)
     .patch("/api/workspace/operations")
     .set(auth(owner))
@@ -298,55 +299,53 @@ test("admins can delete an open shop without disrupting orders already placed", 
       colorRate: 8,
       open: true,
     })
-    .expect(409);
-  const workspace = await request(app)
+    .expect(404);
+  await request(app)
     .get("/api/workspace")
     .set(auth(owner))
-    .expect(200);
-  assert.equal(workspace.body._id, shop.id);
-  assert.ok(workspace.body.deletedAt);
-  assert.equal(workspace.body.deletedBy, undefined);
-
-  const orderRoute = `/api/workspace/orders/${booked._id}`;
-  for (const status of ["Printing", "Ready for pickup"])
-    await request(app)
-      .patch(orderRoute + "/status")
-      .set(auth(owner))
-      .send({ status })
-      .expect(200);
+    .expect(200, "null");
   await request(app)
-    .post(orderRoute + "/payment")
+    .get("/api/workspace/live")
     .set(auth(owner))
-    .expect(200);
-  await request(app)
-    .patch(orderRoute + "/status")
-    .set(auth(owner))
-    .send({ status: "Collected" })
-    .expect(200);
+    .expect(200, { shop: null, orders: [] });
   const history = await request(app)
     .get("/api/orders")
     .set(auth(customer))
     .expect(200);
-  const collected = history.body.find((item) => item._id === booked._id);
-  assert.equal(collected.status, "Collected");
-  assert.equal(collected.amount, booked.amount);
-  assert.equal(collected.shop.name, shop.name);
+  assert.ok(!history.body.some((item) => item._id === booked._id));
 });
 
-test("deleting a draft hides it from admin review and blocks owner resubmission", async () => {
+test("an earlier soft-deleted shop stays hidden and the owner can register again", async () => {
   const draft = await Shop.findOne({ owner: stranger.user.id });
   const list = "/api/admin/shops?status=draft";
   const route = `/api/admin/shops/${draft.id}`;
   const before = await request(app).get(list).set(auth(admin)).expect(200);
   assert.ok(before.body.some((item) => item._id === draft.id));
-  await request(app).delete(route).set(auth(admin)).expect(200);
+  await Shop.updateOne({ _id: draft.id }, { deletedAt: new Date(), open: false });
   const after = await request(app).get(list).set(auth(admin)).expect(200);
   assert.ok(!after.body.some((item) => item._id === draft.id));
+  const removed = await request(app).get("/api/admin/shops?status=removed").set(auth(admin)).expect(200);
+  assert.deepEqual(removed.body.map((item) => item._id), [draft.id]);
   const documentRoute = `${route}/documents/${draft.documents[0].id}`;
   await request(app).get(documentRoute).set(auth(admin)).expect(404);
   await request(app)
     .post("/api/workspace/submit")
     .set(auth(stranger))
     .send({ confirm: true })
-    .expect(409);
+    .expect(404);
+  const fresh = await request(app).put("/api/workspace").set(auth(stranger))
+    .send({
+      name: "New Print Shop",
+      representative: "New Owner",
+      ...proposed,
+      contact: "09123456789",
+      email: "stranger@location.test",
+      hours: "9 AM–6 PM",
+      monoRate: 2,
+      colorRate: 8,
+    })
+    .expect(200);
+  assert.notEqual(fresh.body._id, draft.id);
+  assert.equal(fresh.body.registrationStatus, "draft");
+  assert.equal(await Shop.findById(draft.id), null);
 });
